@@ -1,0 +1,43 @@
+{
+  "usdToSyp": 15000,
+  "packages": [
+    {
+      "id": "ff-110",
+      "name": "110 جوهرة Free Fire",
+      "diamonds": 110,
+      "price": 0.9
+    },
+    {
+      "id": "ff-341",
+      "name": "341 جوهرة Free Fire",
+      "diamonds": 341,
+      "price": 2.55
+    },
+    {
+      "id": "ff-572",
+      "name": "572 جوهرة Free Fire",
+      "diamonds": 572,
+      "price": 4.09
+    },
+    {
+      "id": "ff-1166",
+      "name": "1166 جوهرة Free Fire",
+      "diamonds": 1166,
+      "price": 8.09
+    },
+    {
+      "id": "ff-weekly",
+      "name": "العضوية الأسبوعية Free Fire",
+      "diamonds": 0,
+      "price": 1.7
+    },
+    {
+      "id": "ff-monthly",
+      "name": "العضوية الشهرية Free Fire",
+      "diamonds": 0,
+      "price": 5.85
+    }
+  ],
+  "users": [],
+  "deposits": []
+}

@@ -1,0 +1,12 @@
+{
+  "name": "M.G-store",
+  "version": "4.2.0",
+  "description": "Free Fire Top-Up Platform - Google Sign-In + Separate Login/Register with Username & Password",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

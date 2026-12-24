@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>لوحة الأدمن — NexusTopUp</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; background: #07110c; color: #ecfdf5; padding: 14px; }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    .box { background: #0e1d15; border: 1px solid #1f3d2d; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    input, button { border-radius: 10px; padding: 10px 12px; font-size: 14px; border: 0; }
+    input { background: #07110c; color: #fff; border: 1px solid #1f3d2d; }
+    button { cursor: pointer; font-weight: 700; }
+    .btn-green { background: #16a34a; color: #fff; }
+    .btn-red { background: #dc2626; color: #fff; }
+    .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #1f3d2d; }
+    .row:last-child { border-bottom: 0; }
+    .muted { color: #9ec5b0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0">لوحة الأدمن</h2>
+      <a href="/" style="color:#86efac;text-decoration:none;font-weight:700">العودة للمتجر</a>
+    </div>
+
+    <div class="box" id="authBox">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input id="passInput" type="password" placeholder="كلمة السر (1234)" />
+        <button class="btn-green" onclick="loadAdmin()">دخول</button>
+      </div>
+    </div>
+
+    <div id="panel" style="display:none">
+      <div class="box"><h3 style="margin:0 0 8px">طلبات الإيداع</h3><div id="deps"></div></div>
+      <div class="box"><h3 style="margin:0 0 8px">أرصدة المستخدمين</h3><div id="users"></div></div>
+      <div class="box"><h3 style="margin:0 0 8px">الطلبات</h3><div id="orders"></div></div>
+    </div>
+  </div>
+
+  <script>
+    let pass = sessionStorage.getItem("nexus_admin_pass") || "";
+    if (pass) { document.getElementById("passInput").value = pass; loadAdmin(); }
+
+    async function loadAdmin() {
+      pass = document.getElementById("passInput").value.trim();
+      const res = await fetch("/api/admin/overview", { headers: { "x-admin-pass": pass } });
+      if (!res.ok) return alert("كلمة السر غير صحيحة");
+      sessionStorage.setItem("nexus_admin_pass", pass);
+      const data = await res.json();
+      document.getElementById("authBox").style.display = "none";
+      document.getElementById("panel").style.display = "block";
+
+      document.getElementById("deps").innerHTML = data.depositRequests.length ? data.depositRequests.map((d) => `
+        <div class="row">
+          <div><strong>${d.userId}</strong> — ${Number(d.amount).toFixed(2)}<div class="muted">${d.txRef} | ${d.status}</div></div>
+          ${d.status === "pending" ? `<div style="display:flex;gap:6px"><button class="btn-green" onclick="act('${d.id}','approve')">موافقة</button><button class="btn-red" onclick="act('${d.id}','reject')">رفض</button></div>` : ""}
+        </div>
+      `).join("") : "<div class='muted'>لا توجد طلبات إيداع.</div>";
+
+      document.getElementById("users").innerHTML = data.users.length ? data.users.map((u) => `
+        <div class="row"><strong>${u.name || u.id}</strong><div class="muted">${u.provider || "local"}</div><div>${Number(u.balance || 0).toFixed(2)}</div></div>
+      `).join("") : "<div class='muted'>لا يوجد مستخدمون مسجلون بعد.</div>";
+
+      document.getElementById("orders").innerHTML = data.orders.length ? data.orders.map((o) => `
+        <div class="row"><div><strong>${o.packageName}</strong> × ${o.quantity || 1}<div class="muted">${o.userId} — ID: ${o.playerId} | جواهر: ${o.totalDiamonds || 0}</div></div><div>${Number(o.price).toFixed(2)}</div></div>
+      `).join("") : "<div class='muted'>لا توجد طلبات.</div>";
+    }
+
+    async function act(id, type) {
+      const res = await fetch(`/api/admin/deposits/${id}/${type}`, {
+        method: "POST", headers: { "x-admin-pass": pass }
+      });
+      if (!res.ok) return alert("فشل الإجراء");
+      loadAdmin();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <title>m.g ستور</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>NexusTopUp — Free Fire</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #07110c;
+      --surface: #0e1d15;
+      --surface-2: #142a1f;
+      --text: #ecfdf5;
+      --muted: #9ec5b0;
+      --green: #16a34a;
+      --green-bright: #22c55e;
+      --line: #1f3d2d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    .auth-screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: radial-gradient(circle at top, #123322 0%, var(--bg) 65%);
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 22px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    .auth-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 4px;
+      margin-bottom: 14px;
+    }
+    .switch-btn {
+      border: 0;
+      border-radius: 9px;
+      padding: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      background: transparent;
+      color: var(--muted);
+    }
+    .switch-btn.active {
+      background: var(--green);
+      color: #fff;
+    }
+    .brand-badge {
+      display: inline-block;
+      background: rgba(34,197,94,0.14);
+      color: #86efac;
+      border: 1px solid rgba(34,197,94,0.35);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .auth-card h1 { margin: 0 0 6px; font-size: 21px; }
+    .auth-card p { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+    .divider {
+      display: flex; align-items: center; gap: 10px;
+      color: var(--muted); font-size: 12px; margin: 14px 0 10px;
+    }
+    .divider::before, .divider::after {
+      content: ""; flex: 1; height: 1px; background: var(--line);
+    }
+    .google-box {
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+    }
+
+    .header {
+      height: 58px;
+      background: #0a150f;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .header-left { display: flex; align-items: center; gap: 10px; }
+    .menu-btn {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 18px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .logo { font-weight: 800; font-size: 17px; }
+    .logo b { color: var(--green-bright); }
+    .wallet-chip {
+      background: rgba(34,197,94,0.16);
+      border: 1px solid rgba(34,197,94,0.4);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #86efac;
+    }
+
+    .drawer-backdrop {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.65);
+      display: none;
+      z-index: 40;
+    }
+    .drawer-backdrop.open { display: block; }
+    .drawer {
+      position: fixed;
+      top: 0; right: -290px;
+      width: 280px;
+      height: 100%;
+      background: #0b1710;
+      border-left: 1px solid var(--line);
+      z-index: 50;
+      padding: 18px 14px;
+      transition: right 0.22s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .drawer.open { right: 0; }
+    .drawer-head {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 12px; border-bottom: 1px solid var(--line); margin-bottom: 6px;
+    }
+    .nav-btn {
+      width: 100%; text-align: right;
+      background: transparent; color: var(--text);
+      border: 1px solid transparent; border-radius: 10px;
+      padding: 12px; font-size: 14px; font-weight: 700; cursor: pointer;
+      text-decoration: none; display: block;
+    }
+    .nav-btn.active, .nav-btn:hover { background: var(--surface); border-color: var(--line); }
+
+    .wrap { max-width: 540px; margin: 0 auto; padding: 14px; }
+    .banner {
+      background: linear-gradient(135deg, #123322 0%, var(--surface) 75%);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .banner h1 { margin: 0 0 4px; font-size: 19px; }
+    .banner p { margin: 0; color: var(--muted); font-size: 13px; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .pkg {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      cursor: pointer;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+    }
+    .pkg.selected { border-color: var(--green-bright); background: #12291d; box-shadow: 0 0 0 1px var(--green-bright); }
+    .pkg-tag { font-size: 11px; color: #86efac; }
+    .pkg-name { font-weight: 700; font-size: 14px; }
+    .pkg-price { font-weight: 800; font-size: 16px; color: #bbf7d0; }
+
+    .box {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 12px;
+    }
+    .input {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--line); border-radius: 10px;
+      padding: 11px 12px; font-size: 14px; margin-top: 8px; outline: none;
+    }
+    .input:focus { border-color: var(--green-bright); }
+    .qty-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-top: 10px; background: var(--bg); border: 1px solid var(--line);
+      border-radius: 10px; padding: 8px 12px;
+    }
+    .qty-controls { display: flex; align-items: center; gap: 8px; }
+    .qty-btn {
+      width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--surface-2); color: var(--text); font-size: 18px; font-weight: 700; cursor: pointer;
+    }
+    .summary-line {
+      display: flex; justify-content: space-between; margin-top: 10px;
+      font-size: 13.5px; color: var(--muted);
+    }
+    .summary-line strong { color: #86efac; font-size: 15px; }
+
+    .btn {
+      width: 100%; border: 0; border-radius: 10px; padding: 12px;
+      font-size: 14px; font-weight: 700; cursor: pointer; margin-top: 10px;
+    }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-green:hover { background: var(--green-bright); color: #052e16; }
+    .btn-dark { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); }
+
+    .section { display: none; }
+    .section.active { display: block; }
+
+    .row-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px;
+    }
+    .row-item:last-child { border-bottom: 0; }
+    .muted { color: var(--muted); font-size: 12px; }
+
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+      display: none; align-items: center; justify-content: center; padding: 14px; z-index: 60;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 400px; background: var(--surface);
+      border: 1px solid var(--line); border-radius: 14px; padding: 16px;
+    }
+    .qr-wrap {
+      background: #fff; padding: 10px; border-radius: 10px;
+      width: 205px; margin: 10px auto; text-align: center; color: #111;
+    }
+    .qr-wrap img { width: 100%; display: block; border-radius: 6px; }
+    .addr {
+      background: var(--bg); border: 1px dashed var(--line);
+      padding: 9px; border-radius: 8px; font-size: 12px; word-break: break-all; text-align: center;
+    }
+    .toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      background: #0d2418; color: #dcfce7; border: 1px solid var(--green-bright);
+      padding: 10px 16px; border-radius: 999px; font-size: 13px; z-index: 90; display: none;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="toast" id="toast"></div>
+
+  <section class="auth-screen" id="authScreen">
+    <div class="auth-card">
+      <div class="brand-badge">M.G</div>
+
+      <div class="auth-switch">
+        <button class="switch-btn active" id="tabLoginBtn" onclick="setAuthMode('login')">تسجيل الدخول</button>
+        <button class="switch-btn" id="tabRegisterBtn" onclick="setAuthMode('register')">إنشاء حساب</button>
+      </div>
+
+      <div id="loginForm">
+        <h1>تسجيل الدخول</h1>
+        <p>أدخل اسم المستخدم وكلمة المرور للدخول إلى محفظتك.</p>
+        <input class="input" id="loginUsername" placeholder="اسم المستخدم" />
+        <input class="input" id="loginPassword" type="password" placeholder="كلمة المرور" />
+        <button class="btn btn-green" onclick="doLogin()">دخول</button>
+      </div>
+
+      <div id="registerForm" style="display:none">
+        <h1>إنشاء حساب جديد</h1>
+        <p>اختر اسم مستخدم وكلمة مرور (4 أحرف على الأقل).</p>
+        <input class="input" id="regUsername" placeholder="اسم المستخدم" />
+        <input class="input" id="regPassword" type="password" placeholder="كلمة المرور" />
+        <input class="input" id="regContact" placeholder="رقم هاتف أو بريد (اختياري)" />
+        <button class="btn btn-green" onclick="doRegister()">إنشاء الحساب</button>
+      </div>
+
+      <div class="divider">أو</div>
+
+      <div class="google-box">
+        <div id="googleBtnContainer"></div>
+        <div class="muted" id="googleHint">يتطلب ضبط GOOGLE_CLIENT_ID في السيرفر لتفعيل زر غوغل.</div>
+      </div>
+    </div>
+  </section>
+
+  <div id="appShell" style="display:none">
+    <header class="header">
+      <div class="header-left">
+        <button class="menu-btn" onclick="toggleDrawer(true)" aria-label="القائمة">☰</button>
+        <div class="logo">Nexus<b>TopUp</b></div>
+      </div>
+      <div class="wallet-chip" id="walletChip">0.00</div>
+    </header>
+
+    <div class="drawer-backdrop" id="drawerBg" onclick="toggleDrawer(false)"></div>
+    <aside class="drawer" id="drawer">
+      <div class="drawer-head">
+        <strong>القائمة</strong>
+        <button class="menu-btn" onclick="toggleDrawer(false)">✕</button>
+      </div>
+      <button class="nav-btn active" data-tab="shop" onclick="openTab('shop')">المتجر (تحديد الجواهر)</button>
+      <button class="nav-btn" onclick="openPayModal()">الدفع / شام كاش</button>
+      <button class="nav-btn" data-tab="orders" onclick="openTab('orders')">طلباتي</button>
+      <button class="nav-btn" data-tab="deposits" onclick="openTab('deposits')">طلبات الإيداع</button>
+      <button class="nav-btn" data-tab="account" onclick="openTab('account')">حسابي / المحفظة</button>
+      <a class="nav-btn" href="/admin">لوحة الأدمن</a>
+      <button class="nav-btn" style="color:#fca5a5" onclick="logout()">تسجيل خروج</button>
+    </aside>
+
+    <main class="wrap">
+      <section class="section active" id="tab-shop">
+        <div class="banner">
+          <h1 id="welcomeTitle">أهلاً بك</h1>
+          <p>حدّد كمية الجواهر التي تريد شحنها، .</p>
+        </div>
+
+        <div class="grid" id="pkgGrid"></div>
+
+        <div class="box">
+          <div style="font-weight:700;font-size:14px">Player ID (Free Fire)</div>
+          <input class="input" id="playerId" placeholder="أدخل ID اللاعب" />
+
+          <div class="qty-row">
+            <span style="font-size:14px;font-weight:700">كمية/الجواهر</span>
+            <div class="qty-controls">
+              <button class="qty-btn" onclick="changeQty(-1)">-</button>
+              <span id="qtyValue" style="min-width:26px;text-align:center;font-weight:800">1</span>
+              <button class="qty-btn" onclick="changeQty(1)">+</button>
+            </div>
+          </div>
+
+          <div class="summary-line">
+            <span>إجمالي الجواهر: <strong id="totalDiamonds">0</strong></span>
+            <span>الإجمالي: <strong id="totalPrice">0.00</strong></span>
+          </div>
+
+          <button class="btn btn-green" onclick="buyPkg()">شراء من الرصيد</button>
+          <button class="btn btn-dark" onclick="openPayModal()">رح جخ واشحن (شام كاش)</button>
+        </div>
+      </section>
+
+      <section class="section" id="tab-orders">
+        <div class="box">
+          <h3 style="margin:0 0 8px">طلباتي</h3>
+          <div id="ordersBox" class="muted">لا توجد طلبات بعد.</div>
+        </div>
+      </section>
+
+      <section class="section" id="tab-deposits">
+        <div class="box">
+          <h3 style="margin:0 0 8px">طلبات الإيداع</h3>
+          <div id="depositsBox" class="muted">لا توجد طلبات إيداع بعد.</div>
+        </div>
+      </section>
+
+      <section class="section" id="tab-account">
+        <div class="box">
+          <h3 style="margin:0 0 8px">حسابي والمحفظة</h3>
+          <div class="muted" id="accountInfo"></div>
+          <div class="muted" id="accountBalance" style="margin-top:6px;color:#86efac;font-weight:700"></div>
+          <button class="btn btn-green" onclick="openPayModal()">إيداع عبر شام كاش</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-bg" id="payModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>الدفع عبر شام كاش</strong>
+        <button class="menu-btn" onclick="closePayModal()">✕</button>
+      </div>
+
+      <div class="qr-wrap">
+        <img src="/shamcash-qr.png" alt="ShamCash QR" onerror="this.parentElement.innerHTML='public/shamcash-qr.png'" />
+      </div>
+
+      <div class="addr" id="shamAddr">eea0e19846534af31fec90feae6da7bb</div>
+      <button class="btn btn-dark" onclick="copyAddr()">نسخ العنوان</button>
+
+      <input class="input" id="depAmount" type="number" step="0.01" min="0.1" placeholder="المبلغ المحوّل" />
+      <input class="input" id="depTxRef" type="text" placeholder= ملاحظة" />
+      <button class="btn btn-green" onclick="submitDeposit()">إرسال طلب الإيداع</button>
+    </div>
+  </div>
+
+  <script>
+    let state = { packages: [], user: null, payment: null, myDeposits: [], myOrders: [] };
+    let selectedPkgId = null;
+    let qty = 1;
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg; el.classList.add("show");
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => el.classList.remove("show"), 3000);
+    }
+
+    function setAuthMode(mode) {
+      const isLogin = mode === "login";
+      document.getElementById("tabLoginBtn").classList.toggle("active", isLogin);
+      document.getElementById("tabRegisterBtn").classList.toggle("active", !isLogin);
+      document.getElementById("loginForm").style.display = isLogin ? "block" : "none";
+      document.getElementById("registerForm").style.display = isLogin ? "none" : "block";
+    }
+
+    function getUserId() { return localStorage.getItem("nexus_logged_user") || ""; }
+
+    function showApp() {
+      document.getElementById("authScreen").style.display = "none";
+      document.getElementById("appShell").style.display = "block";
+      loadData();
+    }
+
+    function logout() {
+      toggleDrawer(false);
+      localStorage.removeItem("nexus_logged_user");
+      document.getElementById("appShell").style.display = "none";
+      document.getElementById("authScreen").style.display = "flex";
+      setAuthMode("login");
+    }
+
+    async function doLogin() {
+      const username = document.getElementById("loginUsername").value.trim();
+      const password = document.getElementById("loginPassword").value;
+      if (!username || !password) return toast("أدخل اسم المستخدم وكلمة المرور");
+
+      const res = await fetch("/api/auth/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      const data = await res.json();
+      if (!res.ok) return toast(data.error || "تعذر تسجيل الدخول");
+      localStorage.setItem("nexus_logged_user", data.user.id);
+      document.getElementById("loginPassword").value = "";
+      showApp();
+    }
+
+    async function doRegister() {
+      const username = document.getElementById("regUsername").value.trim();
+      const password = document.getElementById("regPassword").value;
+      const contact = document.getElementById("regContact").value.trim();
+      if (!username || !password) return toast("أدخل اسم المستخدم وكلمة المرور");
+
+      const res = await fetch("/api/auth/register", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password, contact })
+      });
+      const data = await res.json();
+      if (!res.ok) return toast(data.error || "تعذر إنشاء الحساب");
+      localStorage.setItem("nexus_logged_user", data.user.id);
+      document.getElementById("regPassword").value = "";
+      toast("تم إنشاء الحساب بنجاح");
+      showApp();
+    }
+
+    async function handleGoogleCredential(response) {
+      const res = await fetch("/api/auth/google", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential: response.credential })
+      });
+      const data = await res.json();
+      if (!res.ok) return toast(data.error || "فشل الدخول عبر غوغل");
+      localStorage.setItem("nexus_logged_user", data.user.id);
+      showApp();
+    }
+
+    async function initGoogleSignIn() {
+      try {
+        const res = await fetch("/api/config");
+        const cfg = await res.json();
+        if (!cfg.googleEnabled || !cfg.googleClientId) return;
+        document.getElementById("googleHint").style.display = "none";
+
+        const tryRender = () => {
+          if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+            return setTimeout(tryRender, 250);
+          }
+          window.google.accounts.id.initialize({
+            client_id: cfg.googleClientId,
+            callback: handleGoogleCredential
+          });
+          window.google.accounts.id.renderButton(
+            document.getElementById("googleBtnContainer"),
+            { theme: "filled_black", size: "large", text: "continue_with", width: 320 }
+          );
+        };
+        tryRender();
+      } catch {}
+    }
+
+    function toggleDrawer(open) {
+      document.getElementById("drawer").classList.toggle("open", open);
+      document.getElementById("drawerBg").classList.toggle("open", open);
+    }
+
+    function openTab(tab) {
+      toggleDrawer(false);
+      document.querySelectorAll(".section").forEach((s) => s.classList.remove("active"));
+      document.getElementById("tab-" + tab).classList.add("active");
+      document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tab);
+      });
+    }
+
+    function changeQty(delta) {
+      qty = Math.max(1, Math.min(50, qty + delta));
+      updateSummary();
+    }
+
+    function updateSummary() {
+      document.getElementById("qtyValue").textContent = qty;
+      const pkg = state.packages.find((p) => p.id === selectedPkgId);
+      const diamonds = (Number(pkg?.diamonds) || 0) * qty;
+      const price = (Number(pkg?.price) || 0) * qty;
+      document.getElementById("totalDiamonds").textContent = diamonds;
+      document.getElementById("totalPrice").textContent = price.toFixed(2);
+    }
+
+    async function loadData() {
+      const uid = getUserId();
+      if (!uid) return;
+      const res = await fetch(`/api/bootstrap?userId=${encodeURIComponent(uid)}`);
+      if (!res.ok) return logout();
+      state = await res.json();
+      if (!selectedPkgId && state.packages.length) selectedPkgId = state.packages[0].id;
+      render();
+    }
+
+    function render() {
+      const bal = Number(state.user?.balance || 0).toFixed(2);
+      document.getElementById("walletChip").textContent = bal;
+      document.getElementById("welcomeTitle").textContent = `أهلاً ${state.user?.name || state.user?.id || "بك"}`;
+      document.getElementById("accountInfo").textContent = `الحساب: ${state.user?.name || state.user?.id || ""} ${state.user?.contact ? "| " + state.user.contact : ""}`;
+      document.getElementById("accountBalance").textContent = `الرصيد الحالي: ${bal}`;
+      if (state.payment?.address) document.getElementById("shamAddr").textContent = state.payment.address;
+
+      document.getElementById("pkgGrid").innerHTML = state.packages.map((p) => `
+        <div class="pkg ${p.id === selectedPkgId ? "selected" : ""}" onclick="selectPkg('${p.id}')">
+          <div>
+            <div class="pkg-tag">${p.tag || ""}</div>
+            <div class="pkg-name">${p.name}</div>
+          </div>
+          <div class="pkg-price">${Number(p.price).toFixed(2)}</div>
+        </div>
+      `).join("");
+
+      updateSummary();
+
+      document.getElementById("ordersBox").innerHTML = state.myOrders.length ? state.myOrders.map((o) => `
+        <div class="row-item">
+          <div><strong>${o.packageName}</strong> × ${o.quantity || 1}<div class="muted">ID: ${o.playerId} | جواهر: ${o.totalDiamonds || 0}</div></div>
+          <div>${Number(o.price).toFixed(2)}</div>
+        </div>
+      `).join("") : "لا توجد طلبات بعد.";
+
+      document.getElementById("depositsBox").innerHTML = state.myDeposits.length ? state.myDeposits.map((d) => `
+        <div class="row-item">
+          <div><strong>${Number(d.amount).toFixed(2)}</strong><div class="muted">${d.txRef}</div></div>
+          <div class="muted">${d.status === "pending" ? "قيد المراجعة" : d.status === "approved" ? "مقبول" : "مرفوض"}</div>
+        </div>
+      `).join("") : "لا توجد طلبات إيداع بعد.";
+    }
+
+    function selectPkg(id) { selectedPkgId = id; render(); }
+    function openPayModal() { toggleDrawer(false); document.getElementById("payModal").classList.add("open"); }
+    function closePayModal() { document.getElementById("payModal").classList.remove("open"); }
+
+    async function copyAddr() {
+      const addr = document.getElementById("shamAddr").textContent.trim();
+      try { await navigator.clipboard.writeText(addr); toast("تم نسخ العنوان"); }
+      catch { toast("انسخ العنوان يدوياً"); }
+    }
+
+    async function submitDeposit() {
+      const amount = document.getElementById("depAmount").value;
+      const txRef = document.getElementById("depTxRef").value;
+      const res = await fetch("/api/deposits", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: getUserId(), amount, txRef })
+      });
+      const data = await res.json();
+      if (!res.ok) return toast(data.error || "تعذر إرسال الطلب");
+      document.getElementById("depAmount").value = "";
+      document.getElementById("depTxRef").value = "";
+      closePayModal();
+      await loadData();
+      toast("تم إرسال طلب الإيداع");
+    }
+
+    async function buyPkg() {
+      const playerId = document.getElementById("playerId").value.trim();
+      if (!playerId) return toast("أدخل Player ID أولاً");
+      const res = await fetch("/api/orders", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: getUserId(), packageId: selectedPkgId, playerId, quantity: qty })
+      });
+      const data = await res.json();
+      if (!res.ok) return toast(data.error || "تعذر الشراء");
+      qty = 1;
+      await loadData();
+      toast("تم الشراء وخصم المبلغ من رصيدك");
+    }
+
+    initGoogleSignIn();
+    if (getUserId()) showApp();
+  </script>
+</body>
+</html>
