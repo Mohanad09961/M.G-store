@@ -46,7 +46,10 @@
         <svg class="gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="#22c55e" d="M6 3h12l4 6-10 12L2 9z"/><path fill="#bbf7d0" d="M2 9h20L12 21z"/></svg>
         <div><h1>شحن جواهر Free Fire</h1><p id="hello"></p></div>
       </div>
-      <div class="card"><h2><span class="num">1</span>Player ID</h2><input class="input" id="playerId" inputmode="numeric" placeholder="أدخل ID اللاعب"></div>
+      <div class="card"><h2><span class="num">1</span>Player ID</h2><input class="input" id="playerId" inputmode="numeric" placeholder="أدخل ID اللاعب">
+        <button type="button" class="btn ghost" id="verify">تحقق من ID</button>
+        <p id="playerName" style="margin:10px 0 0;font-weight:800" hidden></p>
+      </div>
       <div class="card"><h2><span class="num">2</span>اختر الباقة</h2><div class="grid" id="packages"></div></div>
       <div class="card qty"><h2 style="margin:0"><span class="num">3</span>الكمية</h2>
         <div><button class="icon" id="minus" aria-label="إنقاص">−</button><span id="qty">1</span><button class="icon" id="plus" aria-label="زيادة">+</button></div>
@@ -164,8 +167,21 @@ $("amount").oninput = () => {
 $("minus").onclick = () => { qty = Math.max(1, qty - 1); update(); };
 $("plus").onclick = () => { qty = Math.min(50, qty + 1); update(); };
 $("copy").onclick = () => navigator.clipboard.writeText(state.payment.address).then(() => toast("تم نسخ العنوان"), () => toast("انسخه يدوياً"));
+const readPlayerId = () => $("playerId").value.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632);
+function showPlayer(text) { $("playerName").textContent = text; $("playerName").hidden = !text; }
+$("playerId").oninput = () => showPlayer("");
+$("verify").onclick = () => run($("verify"), async () => {
+  const playerId = readPlayerId();
+  if (!/^\d{5,20}$/.test(playerId)) return toast("أدخل Player ID صحيح (أرقام فقط)");
+  showPlayer("جاري التحقق...");
+  try {
+    const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId });
+    if (readPlayerId() !== playerId) return;
+    showPlayer(player.name ? "✅ اسم اللاعب: " + player.name : "⚠️ تعذر جلب الاسم، تأكد من ID بنفسك");
+  } catch (e) { showPlayer(""); throw e; }
+});
 $("buy").onclick = () => run($("buy"), async () => {
-  const playerId = $("playerId").value.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632);
+  const playerId = readPlayerId();
   if (!/^\d{5,20}$/.test(playerId)) return toast("أدخل Player ID صحيح (أرقام فقط)");
   const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId });
   if (!confirm(`تأكيد الشحن إلى ${player.name ? player.name + " — " : ""}ID: ${playerId} بمبلغ ${$("total").textContent}؟`)) return;
