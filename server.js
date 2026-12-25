@@ -1,7 +1,4 @@
-import re
-
-# Reconstruct server.js from the user's provided content in turn 12
-original = r'''const express = require("express");
+const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -516,7 +513,7 @@ app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
   try {
     out.balance = (await g2("/v1/getMe")).balance ?? null;
     out.games = ((await g2("/v1/games")).games || []).map((x) => ({ code: x.code, name: x.name }));
-    const game = String(req.query.game || db.g2.game);
+    const game = String(req.query.game || db.g2.game || "freefire_global");
     if (game) out.catalogues = (await g2(`/v1/games/${encodeURIComponent(game)}/catalogue`)).catalogues || [];
   } catch (err) {
     out.error = err.message;
@@ -657,15 +654,4 @@ loadDb()
   .catch((err) => {
     console.error(err.message);
     process.exit(1);
-  });'''
-
-target = 'const game = String(req.query.game || db.g2.game);'
-replacement = 'const game = String(req.query.game || db.g2.game || "freefire_global");'
-
-assert target in original, "Target line not found"
-updated = original.replace(target, replacement, 1)
-
-with open("server.js", "w", encoding="utf-8") as f:
-    f.write(updated)
-
-print("Wrote server.js, size:", len(updated))
+  });
