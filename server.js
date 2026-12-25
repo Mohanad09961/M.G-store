@@ -1,4 +1,7 @@
-const express = require("express");
+import re
+
+# Reconstruct server.js from the user's provided content in turn 12
+original = r'''const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -654,4 +657,15 @@ loadDb()
   .catch((err) => {
     console.error(err.message);
     process.exit(1);
-  });
+  });'''
+
+target = 'const game = String(req.query.game || db.g2.game);'
+replacement = 'const game = String(req.query.game || db.g2.game || "freefire_global");'
+
+assert target in original, "Target line not found"
+updated = original.replace(target, replacement, 1)
+
+with open("server.js", "w", encoding="utf-8") as f:
+    f.write(updated)
+
+print("Wrote server.js, size:", len(updated))
