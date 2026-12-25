@@ -16,7 +16,7 @@ const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
-const G2BULK_BASE_URL = process.env.G2BULK_BASE_URL || "";
+const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
 
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
@@ -57,6 +57,7 @@ function defaultDb() {
       { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 5.85 }
     ],
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
+    g2: { game: "", map: {} },
     users: [],
     depositRequests: [],
     orders: []
@@ -85,6 +86,7 @@ function normalize(data) {
   return {
     packages: base.packages.map((p) => ({ ...p, price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : p.price })),
     prices,
+    g2: { game: data.g2?.game || "", map: data.g2?.map || {} },
     rate: Number(data.rate) > 0 ? Number(data.rate) : base.rate,
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
@@ -225,30 +227,73 @@ async function verifyGoogleCredential(credential) {
   return payload;
 }
 
-async function dispatchToG2Bulk(order) {
-  if (!G2BULK_BASE_URL || !G2BULK_API_KEY) {
-    return { mode: "simulated", status: "queued_manual", providerRef: "SIM-" + Date.now() };
-  }
-  const endpoint = `${G2BULK_BASE_URL.replace(/\/+$/g, "")}/v1/orders`;
-  const resp = await fetch(endpoint, {
-    signal: AbortSignal.timeout(15000),
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${G2BULK_API_KEY}`
-    },
-    body: JSON.stringify({
-      external_order_id: order.id,
-      product_id: order.packageId,
-      player_id: order.playerId,
-      quantity: order.quantity || 1
-    })
+// ===== G2Bulk =====
+async function g2(pathname, { body, headers } = {}) {
+  const resp = await fetch(G2BULK_BASE_URL + pathname, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", "X-API-Key": G2BULK_API_KEY, ...headers },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(20000)
   });
   const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    return { mode: "live", status: "provider_error", error: json.message || "G2Bulk error" };
+  if (!resp.ok || json.success === false) {
+    const e = new Error(String(json.message || json.detail?.message || `G2Bulk ${resp.status}`).slice(0, 200));
+    e.code = resp.status;
+    throw e;
   }
-  return { mode: "live", status: "processing", providerRef: json.id || json.order_id || null };
+  return json;
+}
+
+function refund(db, order) {
+  const user = db.users.find((u) => u.id === order.userId);
+  if (!user) throw new HttpError(404, "المستخدم غير موجود");
+  user.balance = Number((Number(user.balance || 0) + Number(order.price)).toFixed(2));
+  order.status = "refunded";
+}
+
+// أي خطأ أو انقطاع = "بحاجة للمراجعة" (لا استرجاع تلقائي لأن الطلب ربما وصل)
+async function sendToG2Bulk(order) {
+  let result;
+  try {
+    const json = await g2(`/v1/games/${encodeURIComponent(order.g2.game)}/order`, {
+      body: { catalogue_name: order.g2.catalogue, player_id: order.playerId, remark: order.id },
+      headers: { "X-Idempotency-Key": order.g2.key }
+    });
+    if (!json.order?.order_id) throw new Error("رد غير مفهوم من G2Bulk");
+    result = { status: "processing", orderId: json.order.order_id };
+  } catch (err) {
+    result = { status: "review", note: err.message };
+  }
+  await commit((db) => {
+    const o = db.orders.find((x) => x.id === order.id);
+    if (!o || o.status !== "sending") return;
+    o.status = result.status;
+    if (result.orderId) o.g2.orderId = result.orderId;
+    if (result.note) o.note = result.note;
+  });
+}
+
+let polling = false;
+async function pollOrders() {
+  if (polling || !G2BULK_API_KEY) return;
+  polling = true;
+  try {
+    for (const order of readDb().orders.filter((o) => o.status === "processing" && o.g2?.orderId)) {
+      const json = await g2("/v1/games/order/status", { body: { order_id: order.g2.orderId, game: order.g2.game } });
+      const status = String(json.order?.status || "").toUpperCase();
+      if (status !== "COMPLETED" && status !== "FAILED") continue;
+      await commit((db) => {
+        const o = db.orders.find((x) => x.id === order.id);
+        if (!o || o.status !== "processing") return;
+        if (status === "COMPLETED") o.status = "done";
+        else { refund(db, o); o.note = "فشل من G2Bulk وتم الاسترجاع تلقائياً"; }
+      });
+    }
+  } catch (err) {
+    console.error("G2Bulk status:", err.message);
+  } finally {
+    polling = false;
+  }
 }
 
 app.get("/api/config", (req, res) => {
@@ -400,12 +445,22 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
   res.json({ ok: true, request: item });
 }));
 
-app.post("/api/check-player", limit(60), (req, res) => {
+app.post("/api/check-player", limit(60), route(async (req, res) => {
   const { userId, playerId } = req.body || {};
-  if (!userFromToken(readDb(), userId)) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
-  if (!/^\d{5,20}$/.test(String(playerId || ""))) return res.status(400).json({ error: "Player ID غير صحيح" });
-  res.json({ ok: true, name: null });
-});
+  const db = readDb();
+  if (!userFromToken(db, userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
+  if (!/^\d{5,20}$/.test(String(playerId || ""))) throw new HttpError(400, "Player ID غير صحيح");
+  if (!db.g2.game) return res.json({ ok: true, name: null });
+  let result = null;
+  try {
+    result = await g2("/v1/games/checkPlayerId", { body: { game: db.g2.game, user_id: String(playerId) } });
+  } catch (err) {
+    if (err.code === 400) throw new HttpError(400, "Player ID غير موجود");
+    console.error("G2Bulk check:", err.message);
+  }
+  if (result && result.valid !== "valid") throw new HttpError(400, "Player ID غير موجود");
+  res.json({ ok: true, name: result?.name || null });
+}));
 
 app.post("/api/orders", limit(60), route(async (req, res) => {
   const { userId, packageId, playerId, quantity } = req.body || {};
@@ -413,49 +468,57 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
   if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
 
-  const { order, balance } = await commit((db) => {
+  const { orders, balance } = await commit((db) => {
     const user = userFromToken(db, userId);
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
     const pkg = db.packages.find((p) => p.id === packageId);
     if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
 
     const current = Number(user.balance || 0);
-    const totalPrice = Number((Number(pkg.price) * qty).toFixed(2));
-    if (current < totalPrice) {
-      throw new HttpError(400, `رصيدك غير كافٍ (${current.toFixed(2)}). الإجمالي المطلوب ${totalPrice.toFixed(2)}. اشحن محفظتك عبر شام كاش أولاً.`);
+    const total = Number((pkg.price * qty).toFixed(2));
+    if (current < total) {
+      throw new HttpError(400, `رصيدك غير كافٍ (${current.toFixed(2)}). الإجمالي المطلوب ${total.toFixed(2)}. اشحن محفظتك عبر شام كاش أولاً.`);
     }
-    user.balance = Number((current - totalPrice).toFixed(2));
+    user.balance = Number((current - total).toFixed(2));
 
-    const created = {
+    const catalogue = G2BULK_API_KEY && db.g2.game && db.g2.map[pkg.id];
+    // كل قطعة طلب مستقل، لأن G2Bulk يشحن باقة واحدة في كل طلب
+    const created = Array.from({ length: qty }, () => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
       playerId: cleanPlayerId,
       packageId: pkg.id,
       packageName: pkg.name,
-      quantity: qty,
-      totalDiamonds: (Number(pkg.diamonds) || 0) * qty,
-      price: totalPrice,
-      status: "paid_from_wallet",
-      provider: null,
+      quantity: 1,
+      price: pkg.price,
+      status: catalogue ? "sending" : "paid_from_wallet",
+      g2: catalogue ? { game: db.g2.game, catalogue, key: crypto.randomUUID() } : null,
       createdAt: new Date().toISOString()
-    };
-    db.orders.unshift(created);
-    return { order: created, balance: user.balance };
+    }));
+    db.orders.unshift(...created);
+    return { orders: created, balance: user.balance };
   });
 
-  try {
-    order.provider = await dispatchToG2Bulk(order);
-  } catch (err) {
-    order.provider = { mode: "live", status: "dispatch_failed", error: err.message };
-  }
-  await commit((db) => {
-    const stored = db.orders.find((o) => o.id === order.id);
-    if (!stored || stored.status !== "paid_from_wallet") return;
-    stored.provider = order.provider;
-    if (order.provider.mode === "live") stored.status = order.provider.status === "processing" ? "processing" : "review";
-  }).catch((err) => console.error(err));
+  res.json({ ok: true, balance, order: orders[0] });
 
-  res.json({ ok: true, balance, order });
+  for (const order of orders.filter((o) => o.g2)) {
+    await sendToG2Bulk(order).catch((err) => console.error(err));
+  }
+}));
+
+app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
+  const db = readDb();
+  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: [], catalogues: [], error: null };
+  if (!out.configured) return res.json(out);
+  try {
+    out.balance = (await g2("/v1/getMe")).balance ?? null;
+    out.games = ((await g2("/v1/games")).games || []).map((x) => ({ code: x.code, name: x.name }));
+    const game = String(req.query.game || db.g2.game);
+    if (game) out.catalogues = (await g2(`/v1/games/${encodeURIComponent(game)}/catalogue`)).catalogues || [];
+  } catch (err) {
+    out.error = err.message;
+  }
+  res.json(out);
 }));
 
 app.get("/api/admin/overview", checkAdminPass, (req, res) => {
@@ -466,13 +529,12 @@ app.get("/api/admin/overview", checkAdminPass, (req, res) => {
     orders: db.orders,
     packages: db.packages,
     rate: db.rate || null,
-    auto: Boolean(G2BULK_BASE_URL && G2BULK_API_KEY),
-    providerBalance: null
+    auto: Boolean(G2BULK_API_KEY && db.g2.game)
   });
 });
 
 app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
-  const { rate, prices } = req.body || {};
+  const { rate, prices, g2: link } = req.body || {};
   const newRate = Number(rate);
   if (!(newRate >= 1 && newRate <= 1e9)) throw new HttpError(400, "سعر الصرف غير صحيح");
   await commit((db) => {
@@ -483,6 +545,12 @@ app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
       db.prices[p.id] = price;
     }
     db.rate = newRate;
+    if (link) {
+      db.g2 = { game: String(link.game || "").slice(0, 80), map: {} };
+      for (const p of db.packages) {
+        if (link.map?.[p.id]) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
+      }
+    }
   });
   res.json({ ok: true });
 }));
@@ -531,11 +599,9 @@ function closeOrder(status) {
       const order = db.orders.find((o) => o.id === req.params.id);
       if (!order) throw new HttpError(404, "الطلب غير موجود");
       if (["done", "refunded"].includes(order.status)) throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
-      if (status === "refunded") {
-        const user = findUser(db, order.userId);
-        user.balance = Number((Number(user.balance || 0) + Number(order.price)).toFixed(2));
-      }
-      order.status = status;
+      if (order.status === "sending") throw new HttpError(409, "الطلب قيد الإرسال، اضغط تحديث بعد قليل");
+      if (status === "refunded") refund(db, order);
+      else order.status = status;
     });
     res.json({ ok: true });
   });
@@ -580,6 +646,10 @@ app.use((err, req, res, next) => {
 });
 
 loadDb()
+  .then(() => commit((db) => {
+    for (const o of db.orders) if (o.status === "sending") { o.status = "review"; o.note = "توقف السيرفر أثناء الإرسال"; }
+  }))
+  .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
   .then(() => app.listen(PORT, () => console.log(`M.G Store v5 running on http://localhost:${PORT}`)))
   .catch((err) => {
     console.error(err.message);

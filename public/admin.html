@@ -32,6 +32,12 @@
       <input class="input" id="rate" type="number" inputmode="decimal" step="any" min="1" required>
       <h2>أسعار الباقات بالدولار</h2>
       <div id="prices"></div>
+      <h2>ربط G2Bulk (شحن تلقائي)</h2>
+      <p class="muted" id="g2info"></p>
+      <div id="g2box" hidden>
+        <label class="muted">اللعبة / المنطقة<select class="input" id="g2game"></select></label>
+        <div id="g2map"></div>
+      </div>
       <button class="btn">حفظ</button>
     </form>
   </div>
@@ -67,7 +73,8 @@ async function load() {
   data.users = Array.isArray(data.users) ? data.users : [];
   data.packages = Array.isArray(data.packages) ? data.packages : [];
   fillSettings();
-  $("provider").textContent = !data.auto ? "الشحن: يدوي" : "الشحن: تلقائي · رصيدك عند G2Bulk: " + (data.providerBalance == null ? "تعذر جلبه (تأكد من المفتاح)" : "$" + Number(data.providerBalance).toFixed(2));
+  await loadG2();
+  $("provider").textContent = data.auto ? "الشحن: تلقائي للباقات المربوطة" : "الشحن: يدوي";
   $("login").hidden = true;
   $("panel").hidden = false;
   render();
@@ -75,6 +82,19 @@ async function load() {
 function fillSettings() {
   $("rate").value = data.rate ?? "";
   $("prices").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)}<input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${esc(Number(p.price))}" required></label>`).join("");
+}
+let g2Ready = false;
+async function loadG2(game) {
+  g2Ready = false;
+  const g = await api("/api/admin/g2bulk" + (game ? "?game=" + encodeURIComponent(game) : ""));
+  $("g2box").hidden = !g.configured || !!g.error;
+  $("g2info").textContent = !g.configured ? "أضف G2BULK_API_KEY في Render لتفعيل الربط."
+    : g.error ? "تعذر الاتصال بـ G2Bulk: " + g.error : "رصيدك عند G2Bulk: $" + Number(g.balance || 0).toFixed(2);
+  if ($("g2box").hidden) return;
+  const current = game ?? g.saved.game;
+  $("g2game").innerHTML = '<option value="">بدون (شحن يدوي)</option>' + g.games.map((x) => `<option value="${esc(x.code)}" ${x.code === current ? "selected" : ""}>${esc(x.name)} (${esc(x.code)})</option>`).join("");
+  $("g2map").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-map="${esc(p.id)}"><option value="">يدوي</option>${g.catalogues.map((c) => `<option value="${esc(c.name)}" ${current === g.saved.game && g.saved.map[p.id] === c.name ? "selected" : ""}>${esc(c.name)} — كلفتك $${Number(c.amount).toFixed(2)}</option>`).join("")}</select></label>`).join("");
+  g2Ready = true;
 }
 function actions(kind, id, yes, yesText, no, noText) {
   return `<div class="acts"><button class="btn" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${yes}">${yesText}</button><button class="btn ghost" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${no}">${noText}</button></div>`;
@@ -118,7 +138,8 @@ $("settings").onsubmit = async (e) => {
   if (!Number.isFinite(rate) || rate <= 0 || Object.values(prices).some((price) => !Number.isFinite(price) || price <= 0)) return toast("تأكد من إدخال أسعار وأرقام صحيحة أكبر من صفر.");
   const button = $("settings").querySelector("button");
   if (button) button.disabled = true;
-  try { await api("/api/admin/settings", "POST", { rate, prices }); await load(); toast("تم الحفظ"); }
+  try { const g2 = g2Ready ? { game: $("g2game").value, map: Object.fromEntries([...document.querySelectorAll("[data-map]")].map((s) => [s.dataset.map, s.value])) } : undefined;
+    await api("/api/admin/settings", "POST", { rate, prices, g2 }); await load(); toast("تم الحفظ"); }
   catch (err) { toast(err.message); }
   finally { if (button) button.disabled = false; }
 };
@@ -129,6 +150,7 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
   render();
 });
 $("search").oninput = render;
+$("g2game").onchange = () => loadG2($("g2game").value).catch((err) => toast(err.message));
 $("list").onclick = async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
