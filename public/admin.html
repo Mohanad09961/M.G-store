@@ -20,9 +20,17 @@
       <button class="on" data-tab="deposits">الإيداعات</button>
       <button data-tab="orders">الطلبات</button>
       <button data-tab="users">الزبائن</button>
+      <button data-tab="settings">الأسعار</button>
     </div>
     <button class="btn ghost" id="refresh" style="margin-bottom:12px">تحديث</button>
     <div class="card" id="list"></div>
+    <form class="card" id="settings" hidden>
+      <h2>سعر الصرف (ليرة لكل 1$)</h2>
+      <input class="input" id="rate" type="number" inputmode="decimal" step="any" min="1" required>
+      <h2>أسعار الباقات بالدولار</h2>
+      <div id="prices"></div>
+      <button class="btn">حفظ</button>
+    </form>
   </div>
 </main>
 <script>
@@ -34,8 +42,8 @@ function toast(msg) {
   $("toast").textContent = msg; $("toast").hidden = false;
   clearTimeout(window.t); window.t = setTimeout(() => $("toast").hidden = true, 3500);
 }
-async function api(url, method = "GET") {
-  const res = await fetch(url, { method, headers: { "x-admin-pass": pass } });
+async function api(url, method = "GET", payload) {
+  const res = await fetch(url, { method, headers: { "x-admin-pass": pass, "Content-Type": "application/json" }, body: payload && JSON.stringify(payload) });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || "حدث خطأ");
   return body;
@@ -43,12 +51,20 @@ async function api(url, method = "GET") {
 async function load() {
   data = await api("/api/admin/overview");
   $("login").hidden = true; $("panel").hidden = false;
+  fillSettings();
   render();
+}
+function fillSettings() {
+  $("rate").value = data.rate;
+  $("prices").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)}<input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${Number(p.price)}" required></label>`).join("");
 }
 function actions(kind, id, yes, yesText, no, noText) {
   return `<div class="acts"><button class="btn" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${yes}">${yesText}</button><button class="btn ghost" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${no}">${noText}</button></div>`;
 }
 function render() {
+  $("settings").hidden = tab !== "settings";
+  $("list").hidden = tab === "settings";
+  if (tab === "settings") return;
   const rows = {
     deposits: () => data.depositRequests.map((d) => `<div class="row"><div><b>${esc(d.userName)}</b> — ${d.amountSyp ? Number(d.amountSyp) + " ل.س = " : ""}$${Number(d.amount).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef)}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : "مرفوض"}</span>`}</div>`),
     orders: () => data.orders.map((o) => `<div class="row"><div><b>${esc(o.userId)}</b> — ${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">Player ID: ${esc(o.playerId)} · $${Number(o.price).toFixed(2)}</div></div>${o.status === "paid_from_wallet" ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${o.status === "done" ? "تم" : "مسترجع"}</span>`}</div>`),
@@ -57,6 +73,12 @@ function render() {
   $("list").innerHTML = rows.join("") || '<p class="muted">لا يوجد شيء بعد.</p>';
 }
 $("login").onsubmit = (e) => { e.preventDefault(); pass = $("pass").value; load().catch((err) => toast(err.message)); };
+$("settings").onsubmit = async (e) => {
+  e.preventDefault();
+  const prices = Object.fromEntries([...document.querySelectorAll("#prices input")].map((i) => [i.dataset.id, i.value]));
+  try { await api("/api/admin/settings", "POST", { rate: $("rate").value, prices }); await load(); toast("تم الحفظ"); }
+  catch (err) { toast(err.message); }
+};
 $("refresh").onclick = () => load().catch((err) => toast(err.message));
 document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
   tab = b.dataset.tab;

@@ -46,11 +46,11 @@ function defaultDb() {
   return {
     packages: [
       { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.9 },
-      { id: "ff-341", name: "341 جوهرة Free Fire", diamonds: 341, price: 2.55 },
-      { id: "ff-572", name: "572 جوهرة Free Fire", diamonds: 572, price: 4.09 },
-      { id: "ff-1166", name: "1166 جوهرة Free Fire", diamonds: 1166, price: 8.09 },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 1.7 },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 5.85 }
+      { id: "ff-341", name: "341 جوهرة Free Fire", diamonds: 341, price: 2.65 },
+      { id: "ff-572", name: "572 جوهرة Free Fire", diamonds: 572, price: 4.3 },
+      { id: "ff-1166", name: "1166 جوهرة Free Fire", diamonds: 1166, price: 8.55 },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 1.75 },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 6.15 }
     ],
     users: [],
     depositRequests: [],
@@ -74,9 +74,13 @@ async function redis(command) {
   return json.result;
 }
 
+// السعر وسعر الصرف المعدّلان من لوحة الأدمن يُحفظان في قاعدة البيانات
 function normalize(data) {
+  const prices = data.prices || {};
   return {
-    packages: defaultDb().packages,
+    prices,
+    rate: Number(data.rate) > 0 ? Number(data.rate) : USD_RATE,
+    packages: defaultDb().packages.map((p) => ({ ...p, price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : p.price })),
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
     orders: Array.isArray(data.orders) ? data.orders : []
@@ -337,7 +341,7 @@ app.get("/api/bootstrap", (req, res) => {
     payment: {
       method: "ShamCash",
       address: SHAMCASH_ADDRESS,
-      rate: USD_RATE,
+      rate: db.rate,
       qrUrl: hasQr ? "/shamcash-qr.png" : null
     },
     myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 50),
@@ -346,10 +350,12 @@ app.get("/api/bootstrap", (req, res) => {
 });
 
 app.post("/api/deposits", limit(20), route(async (req, res) => {
-  const { userId, amount, txRef, note } = req.body || {};
+  const { userId, amount, txRef, note, rate } = req.body || {};
   // الزبون يرسل المبلغ بالليرة، والرصيد يحسب بالدولار (تقريب للأسفل لأقرب سنت)
   const amountSyp = Math.round(Number(amount));
-  const numAmount = Math.floor((amountSyp * 100) / USD_RATE) / 100;
+  const current = readDb().rate;
+  if (rate && Number(rate) !== current) throw new HttpError(409, "تغيّر سعر الصرف، حدّث الصفحة وتأكد من المبلغ");
+  const numAmount = Math.floor((amountSyp * 100) / current) / 100;
   if (!Number.isFinite(numAmount) || numAmount <= 0 || numAmount > 10000) {
     throw new HttpError(400, "يرجى إدخال مبلغ صحيح بالليرة السورية");
   }
@@ -365,7 +371,7 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
       userName: user.name,
       amount: numAmount,
       amountSyp,
-      rate: USD_RATE,
+      rate: current,
       txRef: cleanRef,
       status: "pending",
       createdAt: new Date().toISOString(),
@@ -430,11 +436,30 @@ app.get("/api/admin/overview", limit(120), checkAdminPass, (req, res) => {
   const db = readDb();
   res.json({
     users: db.users.map(safeUser),
+    rate: db.rate,
+    packages: db.packages,
     depositRequests: db.depositRequests,
     orders: db.orders,
     g2bulkConfigured: Boolean(G2BULK_BASE_URL && G2BULK_API_KEY)
   });
 });
+
+app.post("/api/admin/settings", limit(120), checkAdminPass, route(async (req, res) => {
+  const rate = Number(req.body?.rate);
+  const prices = req.body?.prices || {};
+  const valid = (n, max) => Number.isFinite(n) && n > 0 && n <= max;
+  if (!valid(rate, 1000000)) throw new HttpError(400, "سعر الصرف غير صحيح");
+  await commit((db) => {
+    db.rate = rate;
+    for (const pkg of db.packages) {
+      const price = Number(Number(prices[pkg.id]).toFixed(2));
+      if (!valid(price, 1000)) throw new HttpError(400, "سعر غير صحيح: " + pkg.name);
+      pkg.price = price;
+      db.prices[pkg.id] = price;
+    }
+  });
+  res.json({ ok: true });
+}));
 
 function pendingDeposit(db, id) {
   const dep = db.depositRequests.find((d) => d.id === id);

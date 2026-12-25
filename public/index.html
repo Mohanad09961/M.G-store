@@ -168,7 +168,7 @@ $("buy").onclick = () => run($("buy"), async () => {
   qty = 1; await load(); toast("تم استلام طلبك");
 });
 $("deposit").onclick = () => run($("deposit"), async () => {
-  await api("/api/deposits", { userId: localStorage.getItem(KEY), amount: $("amount").value, txRef: $("txRef").value });
+  await api("/api/deposits", { userId: localStorage.getItem(KEY), amount: $("amount").value, txRef: $("txRef").value, rate: state.payment.rate });
   $("amount").value = $("txRef").value = ""; $("converted").textContent = "";
   await load(); page("deposits"); toast("تم إرسال الطلب");
 });
