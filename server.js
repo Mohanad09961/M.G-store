@@ -9,7 +9,6 @@ const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const DB_PATH = path.join(__dirname, "db.json");
 
-// لا تكتب كلمة السر هنا أبداً — ضعها في Render > Environment
 const ADMIN_PASS = process.env.ADMIN_PASS || "";
 const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "");
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
@@ -56,7 +55,7 @@ function defaultDb() {
       { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 1.7 },
       { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 5.85 }
     ],
-    rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
+    rate: Number(process.env.SYP_RATE) || 0,
     g2: { game: "", map: {} },
     users: [],
     depositRequests: [],
@@ -64,7 +63,6 @@ function defaultDb() {
   };
 }
 
-// ===== التخزين: Upstash Redis (دائم) — وملف db.json للتجربة على جهازك فقط =====
 let cache = null;
 let queue = Promise.resolve();
 
@@ -122,7 +120,6 @@ function readDb() {
   return cache;
 }
 
-// كل تعديل ينفذ بالدور، ولا يعتمد إلا بعد حفظه بنجاح
 function commit(change) {
   const run = queue.then(async () => {
     const draft = structuredClone(cache);
@@ -135,7 +132,6 @@ function commit(change) {
   return run;
 }
 
-// ===== الجلسات: توكن موقّع بدل اسم المستخدم =====
 function sign(payload) {
   return crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
 }
@@ -159,7 +155,6 @@ function userFromToken(db, token) {
   return db.users.find((x) => x.id === u && x.createdAt === c) || null;
 }
 
-// الواجهة تخزن "id" وترسله مع كل طلب، لذلك نعطيها التوكن مكانه
 function session(user) {
   return { ...safeUser(user), id: createToken(user) };
 }
@@ -168,7 +163,6 @@ function clean(value, max) {
   return String(value || "").replace(/[<>"'`&\\]/g, "").trim().slice(0, max);
 }
 
-// حماية من تخمين كلمات السر
 const hits = new Map();
 function limit(max) {
   return (req, res, next) => {
@@ -227,7 +221,6 @@ async function verifyGoogleCredential(credential) {
   return payload;
 }
 
-// ===== G2Bulk =====
 async function g2(pathname, { body, headers } = {}) {
   const resp = await fetch(G2BULK_BASE_URL + pathname, {
     method: body ? "POST" : "GET",
@@ -251,7 +244,6 @@ function refund(db, order) {
   order.status = "refunded";
 }
 
-// أي خطأ أو انقطاع = "بحاجة للمراجعة" (لا استرجاع تلقائي لأن الطلب ربما وصل)
 async function sendToG2Bulk(order) {
   let result;
   try {
@@ -307,7 +299,6 @@ app.get("/admin", (req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "admin.html"));
 });
 
-// إنشاء حساب جديد بالاسم وكلمة المرور
 app.post("/api/auth/register", limit(10), route(async (req, res) => {
   const { username, password, contact } = req.body || {};
   const cleanName = clean(username, 40);
@@ -334,7 +325,6 @@ app.post("/api/auth/register", limit(10), route(async (req, res) => {
   res.json({ ok: true, user: session(user) });
 }));
 
-// تسجيل دخول لحساب موجود فقط بالاسم وكلمة المرور
 app.post("/api/auth/login", limit(20), (req, res) => {
   const { username, password } = req.body || {};
   const cleanName = clean(username, 40);
@@ -355,7 +345,6 @@ app.post("/api/auth/login", limit(20), (req, res) => {
   res.json({ ok: true, user: session(user) });
 });
 
-// إكمال الدخول عبر غوغل
 app.post("/api/auth/google", limit(20), async (req, res) => {
   const { credential } = req.body || {};
   if (!GOOGLE_CLIENT_ID) {
@@ -482,7 +471,6 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     user.balance = Number((current - total).toFixed(2));
 
     const catalogue = G2BULK_API_KEY && db.g2.game && db.g2.map[pkg.id];
-    // كل قطعة طلب مستقل، لأن G2Bulk يشحن باقة واحدة في كل طلب
     const created = Array.from({ length: qty }, () => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
@@ -580,7 +568,6 @@ app.delete("/api/admin/users/:id", checkAdminPass, route(async (req, res) => {
     if (db.orders.some((o) => o.userId === user.id && !["done", "refunded"].includes(o.status))) {
       throw new HttpError(400, "لديه طلبات مفتوحة: أنهها أو استرجعها أولاً");
     }
-    // نحتفظ بالسجل، لكن نفصله عن الاسم حتى لا يرثه حساب جديد بنفس الاسم
     const ghost = `deleted:${user.id}:${Date.now()}`;
     for (const d of db.depositRequests.filter((x) => x.userId === user.id)) {
       d.userId = ghost;
