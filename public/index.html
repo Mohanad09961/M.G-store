@@ -29,7 +29,7 @@
 <div id="app" hidden>
   <header class="top">
     <div class="side"><button class="icon" id="menuBtn" aria-label="القائمة">☰</button><div class="logo">M.G <b>Store</b></div></div>
-    <div class="chip"><small>رصيدك</small><span id="balance">0.00</span></div>
+    <div class="chip"><small>رصيدك</small><span dir="ltr">$<span id="balance">0.00</span></span></div>
   </header>
   <div class="shade" id="shade" hidden></div>
   <nav class="drawer" id="drawer">
@@ -63,8 +63,9 @@
         <img class="qr" src="/shamcash-qr.png" alt="رمز شام كاش" onerror="this.hidden=true">
         <div class="addr" id="address"></div>
         <button class="btn ghost" id="copy">نسخ العنوان</button>
-        <p class="muted">حوّل المبلغ، ثم اكتب المبلغ ورقم العملية. يضاف الرصيد بعد المراجعة.</p>
-        <input class="input" id="amount" type="number" inputmode="decimal" step="0.01" min="0.1" placeholder="المبلغ المحوّل">
+        <p class="muted">حوّل المبلغ <b>بالليرة السورية</b>، ثم اكتبه مع رقم العملية. يضاف الرصيد بالدولار بعد المراجعة. <b id="rate"></b></p>
+        <input class="input" id="amount" type="number" inputmode="decimal" step="1" min="1" placeholder="المبلغ المحوّل بالليرة السورية">
+        <p class="muted" id="converted"></p>
         <input class="input" id="txRef" placeholder="رقم العملية">
         <button class="btn" id="deposit">إرسال الطلب</button>
       </div>
@@ -114,20 +115,21 @@ async function load() {
   $("balance").textContent = state.user.balance.toFixed(2);
   $("hello").textContent = "أهلاً " + state.user.name;
   $("address").textContent = state.payment.address;
+  $("rate").textContent = `سعر الصرف: 1$ = ${state.payment.rate} ليرة`;
   $("packages").innerHTML = state.packages.map((p) => p.diamonds
-    ? `<button class="pkg" data-id="${esc(p.id)}">💎 ${Number(p.diamonds)}<span>${p.price.toFixed(2)}</span></button>`
-    : `<button class="pkg wide" data-id="${esc(p.id)}">👑 ${esc(p.name)}<span>${p.price.toFixed(2)}</span></button>`).join("");
+    ? `<button class="pkg" data-id="${esc(p.id)}">💎 ${Number(p.diamonds)}<span>$${p.price.toFixed(2)}</span></button>`
+    : `<button class="pkg wide" data-id="${esc(p.id)}">👑 ${esc(p.name)}<span>$${p.price.toFixed(2)}</span></button>`).join("");
   const orderStatus = { done: "تم الشحن", refunded: "مسترجع" };
-  $("orders").innerHTML = state.myOrders.map((o) => `<div class="row"><div>${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">ID: ${esc(o.playerId)} · ${Number(o.price).toFixed(2)}</div></div><span class="tag ${o.status === "done" ? "ok" : ""}">${orderStatus[o.status] || "قيد التنفيذ"}</span></div>`).join("") || '<p class="muted">لا توجد طلبات بعد.</p>';
+  $("orders").innerHTML = state.myOrders.map((o) => `<div class="row"><div>${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">ID: ${esc(o.playerId)} · $${Number(o.price).toFixed(2)}</div></div><span class="tag ${o.status === "done" ? "ok" : ""}">${orderStatus[o.status] || "قيد التنفيذ"}</span></div>`).join("") || '<p class="muted">لا توجد طلبات بعد.</p>';
   const depStatus = { approved: "مقبول", rejected: "مرفوض" };
-  $("deposits").innerHTML = state.myDeposits.map((d) => `<div class="row"><div>${Number(d.amount).toFixed(2)}<div class="muted">${esc(d.txRef)}</div></div><span class="tag ${d.status === "approved" ? "ok" : ""}">${depStatus[d.status] || "قيد المراجعة"}</span></div>`).join("") || '<p class="muted">لا توجد طلبات إيداع بعد.</p>';
+  $("deposits").innerHTML = state.myDeposits.map((d) => `<div class="row"><div>$${Number(d.amount).toFixed(2)}<div class="muted">${d.amountSyp ? Number(d.amountSyp) + " ل.س · " : ""}${esc(d.txRef)}</div></div><span class="tag ${d.status === "approved" ? "ok" : ""}">${depStatus[d.status] || "قيد المراجعة"}</span></div>`).join("") || '<p class="muted">لا توجد طلبات إيداع بعد.</p>';
   update();
 }
 function update() {
   const p = state.packages.find((x) => x.id === selected);
   document.querySelectorAll(".pkg").forEach((b) => b.classList.toggle("on", b.dataset.id === selected));
   $("qty").textContent = qty;
-  $("total").textContent = (p.price * qty).toFixed(2);
+  $("total").textContent = "$" + (p.price * qty).toFixed(2);
   $("summary").textContent = p.diamonds ? p.diamonds * qty + " جوهرة" : p.name;
 }
 
@@ -151,6 +153,10 @@ $("shade").onclick = () => menu(false);
 $("logout").onclick = logout;
 document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => page(b.dataset.page));
 $("packages").onclick = (e) => { const b = e.target.closest(".pkg"); if (b) { selected = b.dataset.id; navigator.vibrate?.(15); update(); } };
+$("amount").oninput = () => {
+  const usd = Math.floor((Math.round(Number($("amount").value)) * 100) / state.payment.rate) / 100;
+  $("converted").textContent = usd > 0 ? `سيضاف إلى رصيدك: $${usd.toFixed(2)}` : "";
+};
 $("minus").onclick = () => { qty = Math.max(1, qty - 1); update(); };
 $("plus").onclick = () => { qty = Math.min(50, qty + 1); update(); };
 $("copy").onclick = () => navigator.clipboard.writeText(state.payment.address).then(() => toast("تم نسخ العنوان"), () => toast("انسخه يدوياً"));
@@ -163,7 +169,7 @@ $("buy").onclick = () => run($("buy"), async () => {
 });
 $("deposit").onclick = () => run($("deposit"), async () => {
   await api("/api/deposits", { userId: localStorage.getItem(KEY), amount: $("amount").value, txRef: $("txRef").value });
-  $("amount").value = $("txRef").value = "";
+  $("amount").value = $("txRef").value = ""; $("converted").textContent = "";
   await load(); page("deposits"); toast("تم إرسال الطلب");
 });
 if (localStorage.getItem(KEY)) load();

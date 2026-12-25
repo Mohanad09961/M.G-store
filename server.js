@@ -15,6 +15,8 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
+// سعر الدولار بالليرة السورية — غيّره من Render > Environment (USD_RATE)
+const USD_RATE = Number(process.env.USD_RATE) > 0 ? Number(process.env.USD_RATE) : 150;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = process.env.G2BULK_BASE_URL || "";
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -335,6 +337,7 @@ app.get("/api/bootstrap", (req, res) => {
     payment: {
       method: "ShamCash",
       address: SHAMCASH_ADDRESS,
+      rate: USD_RATE,
       qrUrl: hasQr ? "/shamcash-qr.png" : null
     },
     myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 50),
@@ -344,9 +347,11 @@ app.get("/api/bootstrap", (req, res) => {
 
 app.post("/api/deposits", limit(20), route(async (req, res) => {
   const { userId, amount, txRef, note } = req.body || {};
-  const numAmount = Number(Number(amount).toFixed(2));
+  // الزبون يرسل المبلغ بالليرة، والرصيد يحسب بالدولار (تقريب للأسفل لأقرب سنت)
+  const amountSyp = Math.round(Number(amount));
+  const numAmount = Math.floor((amountSyp * 100) / USD_RATE) / 100;
   if (!Number.isFinite(numAmount) || numAmount <= 0 || numAmount > 10000) {
-    throw new HttpError(400, "يرجى إدخال مبلغ صحيح أكبر من 0");
+    throw new HttpError(400, "يرجى إدخال مبلغ صحيح بالليرة السورية");
   }
   const cleanRef = clean(txRef || note, 120);
   if (!cleanRef) throw new HttpError(400, "يرجى إدخال رقم العملية أو ملاحظة التحويل");
@@ -359,6 +364,8 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
       userId: user.id,
       userName: user.name,
       amount: numAmount,
+      amountSyp,
+      rate: USD_RATE,
       txRef: cleanRef,
       status: "pending",
       createdAt: new Date().toISOString(),

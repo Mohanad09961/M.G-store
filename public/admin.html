@@ -50,9 +50,9 @@ function actions(kind, id, yes, yesText, no, noText) {
 }
 function render() {
   const rows = {
-    deposits: () => data.depositRequests.map((d) => `<div class="row"><div><b>${esc(d.userName)}</b> — ${Number(d.amount).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef)}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : "مرفوض"}</span>`}</div>`),
-    orders: () => data.orders.map((o) => `<div class="row"><div><b>${esc(o.userId)}</b> — ${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">Player ID: ${esc(o.playerId)} · ${Number(o.price).toFixed(2)}</div></div>${o.status === "paid_from_wallet" ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${o.status === "done" ? "تم" : "مسترجع"}</span>`}</div>`),
-    users: () => data.users.map((u) => `<div class="row"><div>${esc(u.name)}<div class="muted">${esc(u.contact)}</div></div><b>${Number(u.balance).toFixed(2)}</b></div>`)
+    deposits: () => data.depositRequests.map((d) => `<div class="row"><div><b>${esc(d.userName)}</b> — ${d.amountSyp ? Number(d.amountSyp) + " ل.س = " : ""}$${Number(d.amount).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef)}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : "مرفوض"}</span>`}</div>`),
+    orders: () => data.orders.map((o) => `<div class="row"><div><b>${esc(o.userId)}</b> — ${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">Player ID: ${esc(o.playerId)} · $${Number(o.price).toFixed(2)}</div></div>${o.status === "paid_from_wallet" ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${o.status === "done" ? "تم" : "مسترجع"}</span>`}</div>`),
+    users: () => data.users.map((u) => `<div class="row"><div>${esc(u.name)}<div class="muted">${esc(u.contact)}</div></div><b>$${Number(u.balance).toFixed(2)}</b></div>`)
   }[tab]();
   $("list").innerHTML = rows.join("") || '<p class="muted">لا يوجد شيء بعد.</p>';
 }
