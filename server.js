@@ -9,14 +9,20 @@ const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const DB_PATH = path.join(__dirname, "db.json");
 
-const ADMIN_PASS = process.env.ADMIN_PASS || "mohanadd01";
+// لا تكتب كلمة السر هنا أبداً — ضعها في Render > Environment
+const ADMIN_PASS = process.env.ADMIN_PASS || "";
+const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "");
+const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
+const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
+const DB_KEY = "mgstore:db";
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = process.env.G2BULK_BASE_URL || "";
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
 
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
 
-app.use(express.json({ limit: "1mb" }));
+app.set("trust proxy", 1);
+app.use(express.json({ limit: "100kb" }));
 app.use(express.static(PUBLIC_DIR));
 
 function hashPassword(password, salt) {
@@ -37,11 +43,12 @@ function verifyPassword(password, stored) {
 function defaultDb() {
   return {
     packages: [
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 1.5, tag: "الأكثر طلباً" },
-      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 3.0, tag: "توفير" },
-      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 7.2, tag: "مميز" },
-      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 14.0, tag: "VIP" },
-      { id: "ff-pass", name: "عضوية أسبوعية / تصريح", diamonds: 0, price: 2.8, tag: "عضوية" }
+      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.9 },
+      { id: "ff-341", name: "341 جوهرة Free Fire", diamonds: 341, price: 2.55 },
+      { id: "ff-572", name: "572 جوهرة Free Fire", diamonds: 572, price: 4.09 },
+      { id: "ff-1166", name: "1166 جوهرة Free Fire", diamonds: 1166, price: 8.09 },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 1.7 },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 5.85 }
     ],
     users: [],
     depositRequests: [],
@@ -49,26 +56,124 @@ function defaultDb() {
   };
 }
 
-function readDb() {
-  if (!fs.existsSync(DB_PATH)) {
-    const initial = defaultDb();
-    writeDb(initial);
-    return initial;
-  }
-  const raw = fs.readFileSync(DB_PATH, "utf8");
-  const data = JSON.parse(raw || "{}");
-  const base = defaultDb();
+// ===== التخزين: Upstash Redis (دائم) — وملف db.json للتجربة على جهازك فقط =====
+let cache = null;
+let queue = Promise.resolve();
+
+async function redis(command) {
+  const resp = await fetch(UPSTASH_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${UPSTASH_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+    signal: AbortSignal.timeout(10000)
+  });
+  const json = await resp.json();
+  if (!resp.ok || json.error) throw new Error("Upstash: " + (json.error || resp.status));
+  return json.result;
+}
+
+function normalize(data) {
   return {
-    packages: Array.isArray(data.packages) && data.packages.length ? data.packages : base.packages,
+    packages: defaultDb().packages,
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
     orders: Array.isArray(data.orders) ? data.orders : []
   };
 }
 
-function writeDb(data) {
-  fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), "utf8");
+function readFileDb() {
+  if (!fs.existsSync(DB_PATH)) return defaultDb();
+  return JSON.parse(fs.readFileSync(DB_PATH, "utf8") || "{}");
 }
+
+async function persist(data) {
+  if (UPSTASH_URL) await redis(["SET", DB_KEY, JSON.stringify(data)]);
+  else fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), "utf8");
+}
+
+async function loadDb() {
+  if (!UPSTASH_URL) {
+    if (process.env.RENDER) throw new Error("اضبط UPSTASH_REDIS_REST_URL و UPSTASH_REDIS_REST_TOKEN في Render");
+    cache = normalize(readFileDb());
+    return;
+  }
+  const raw = await redis(["GET", DB_KEY]);
+  if (raw) cache = normalize(JSON.parse(raw));
+  else {
+    cache = normalize(readFileDb());
+    await persist(cache);
+  }
+}
+
+function readDb() {
+  return cache;
+}
+
+// كل تعديل ينفذ بالدور، ولا يعتمد إلا بعد حفظه بنجاح
+function commit(change) {
+  const run = queue.then(async () => {
+    const draft = structuredClone(cache);
+    const result = change(draft);
+    await persist(draft);
+    cache = draft;
+    return result;
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
+// ===== الجلسات: توكن موقّع بدل اسم المستخدم =====
+function sign(payload) {
+  return crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+}
+
+function createToken(userId) {
+  const payload = Buffer.from(JSON.stringify({ u: userId, e: Date.now() + 30 * 24 * 3600 * 1000 })).toString("base64url");
+  return `${payload}.${sign(payload)}`;
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function userFromToken(db, token) {
+  const [payload, sig] = String(token || "").split(".");
+  if (!payload || !sig || !safeEqual(sig, sign(payload))) return null;
+  const { u, e } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  if (Date.now() > e) return null;
+  return db.users.find((x) => x.id === u) || null;
+}
+
+// الواجهة تخزن "id" وترسله مع كل طلب، لذلك نعطيها التوكن مكانه
+function session(user) {
+  return { ...safeUser(user), id: createToken(user.id) };
+}
+
+function clean(value, max) {
+  return String(value || "").replace(/[<>"'`&\\]/g, "").trim().slice(0, max);
+}
+
+// حماية من تخمين كلمات السر
+const hits = new Map();
+function limit(max) {
+  return (req, res, next) => {
+    const key = `${req.ip}:${req.route.path}`;
+    const now = Date.now();
+    let h = hits.get(key);
+    if (!h || now > h.reset) h = { count: 0, reset: now + 10 * 60 * 1000 };
+    hits.set(key, h);
+    if (++h.count > max) return res.status(429).json({ error: "محاولات كثيرة، انتظر 10 دقائق" });
+    next();
+  };
+}
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
 function safeUser(user) {
   if (!user) return null;
@@ -84,7 +189,7 @@ function safeUser(user) {
 
 function checkAdminPass(req, res, next) {
   const pass = req.headers["x-admin-pass"] || req.query.pass || (req.body && req.body.password) || "";
-  if (String(pass) !== String(ADMIN_PASS)) {
+  if (!ADMIN_PASS || !safeEqual(pass, ADMIN_PASS)) {
     return res.status(401).json({ error: "كلمة مرور الأدمن غير صحيحة" });
   }
   next();
@@ -140,33 +245,33 @@ app.get("/admin", (req, res) => {
 });
 
 // إنشاء حساب جديد بالاسم وكلمة المرور
-app.post("/api/auth/register", (req, res) => {
+app.post("/api/auth/register", limit(10), route(async (req, res) => {
   const { username, password, contact } = req.body || {};
-  const cleanName = String(username || "").trim().slice(0, 40);
+  const cleanName = clean(username, 40);
   const cleanPass = String(password || "");
-  if (!cleanName) return res.status(400).json({ error: "يرجى إدخال اسم المستخدم" });
-  if (cleanPass.length < 4) return res.status(400).json({ error: "كلمة المرور يجب أن تكون 4 أحرف على الأقل" });
+  if (!cleanName) throw new HttpError(400, "يرجى إدخال اسم المستخدم");
+  if (cleanPass.length < 4) throw new HttpError(400, "كلمة المرور يجب أن تكون 4 أحرف على الأقل");
 
-  const db = readDb();
-  const exists = db.users.some((u) => u.id.toLowerCase() === cleanName.toLowerCase());
-  if (exists) return res.status(409).json({ error: "هذا الاسم مسجل مسبقاً. استخدم تبويب تسجيل الدخول." });
-
-  const user = {
-    id: cleanName,
-    name: cleanName,
-    contact: String(contact || "").trim().slice(0, 60),
-    provider: "local",
-    passwordHash: hashPassword(cleanPass),
-    balance: 0,
-    createdAt: new Date().toISOString()
-  };
-  db.users.push(user);
-  writeDb(db);
-  res.json({ ok: true, user: safeUser(user) });
-});
+  const user = await commit((db) => {
+    const exists = db.users.some((u) => u.id.toLowerCase() === cleanName.toLowerCase());
+    if (exists) throw new HttpError(409, "هذا الاسم مسجل مسبقاً. استخدم تبويب تسجيل الدخول.");
+    const created = {
+      id: cleanName,
+      name: cleanName,
+      contact: clean(contact, 60),
+      provider: "local",
+      passwordHash: hashPassword(cleanPass),
+      balance: 0,
+      createdAt: new Date().toISOString()
+    };
+    db.users.push(created);
+    return created;
+  });
+  res.json({ ok: true, user: session(user) });
+}));
 
 // تسجيل دخول لحساب موجود فقط بالاسم وكلمة المرور
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", limit(20), (req, res) => {
   const { username, password } = req.body || {};
   const cleanName = String(username || "").trim();
   const cleanPass = String(password || "");
@@ -183,7 +288,7 @@ app.post("/api/auth/login", (req, res) => {
     return res.status(401).json({ error: "كلمة المرور غير صحيحة" });
   }
 
-  res.json({ ok: true, user: safeUser(user) });
+  res.json({ ok: true, user: session(user) });
 });
 
 // إكمال الدخول عبر غوغل
@@ -194,34 +299,33 @@ app.post("/api/auth/google", async (req, res) => {
   }
   try {
     const payload = await verifyGoogleCredential(credential);
-    const db = readDb();
     const googleId = `google_${payload.sub}`;
-    let user = db.users.find((u) => u.googleSub === payload.sub || u.id === googleId);
-
-    if (!user) {
-      user = {
-        id: googleId,
-        googleSub: payload.sub,
-        name: String(payload.name || payload.email || "مستخدم غوغل").trim().slice(0, 50),
-        contact: String(payload.email || "").trim().slice(0, 80),
-        provider: "google",
-        passwordHash: null,
-        balance: 0,
-        createdAt: new Date().toISOString()
-      };
-      db.users.push(user);
-      writeDb(db);
-    }
-    res.json({ ok: true, user: safeUser(user) });
+    const user = await commit((db) => {
+      let found = db.users.find((u) => u.googleSub === payload.sub || u.id === googleId);
+      if (!found) {
+        found = {
+          id: googleId,
+          googleSub: payload.sub,
+          name: clean(payload.name || payload.email || "مستخدم غوغل", 50),
+          contact: clean(payload.email, 80),
+          provider: "google",
+          passwordHash: null,
+          balance: 0,
+          createdAt: new Date().toISOString()
+        };
+        db.users.push(found);
+      }
+      return found;
+    });
+    res.json({ ok: true, user: session(user) });
   } catch (err) {
     res.status(401).json({ error: err.message || "فشل تسجيل الدخول عبر غوغل" });
   }
 });
 
 app.get("/api/bootstrap", (req, res) => {
-  const userId = String(req.query.userId || "").trim();
   const db = readDb();
-  const user = db.users.find((u) => u.id.toLowerCase() === userId.toLowerCase());
+  const user = userFromToken(db, req.query.userId);
   if (!user) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
 
   const hasQr = fs.existsSync(path.join(PUBLIC_DIR, "shamcash-qr.png"));
@@ -233,98 +337,89 @@ app.get("/api/bootstrap", (req, res) => {
       address: SHAMCASH_ADDRESS,
       qrUrl: hasQr ? "/shamcash-qr.png" : null
     },
-    myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 20),
+    myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 50),
     myOrders: db.orders.filter((o) => o.userId === user.id).slice(0, 20)
   });
 });
 
-app.post("/api/deposits", (req, res) => {
+app.post("/api/deposits", limit(20), route(async (req, res) => {
   const { userId, amount, txRef, note } = req.body || {};
-  const numAmount = Number(amount);
-  if (!userId || !Number.isFinite(numAmount) || numAmount <= 0) {
-    return res.status(400).json({ error: "يرجى إدخال مبلغ صحيح أكبر من 0" });
+  const numAmount = Number(Number(amount).toFixed(2));
+  if (!Number.isFinite(numAmount) || numAmount <= 0 || numAmount > 10000) {
+    throw new HttpError(400, "يرجى إدخال مبلغ صحيح أكبر من 0");
   }
-  const cleanRef = String(txRef || note || "").trim();
-  if (!cleanRef) {
-    return res.status(400).json({ error: "يرجى إدخال رقم العملية أو ملاحظة التحويل" });
-  }
+  const cleanRef = clean(txRef || note, 120);
+  if (!cleanRef) throw new HttpError(400, "يرجى إدخال رقم العملية أو ملاحظة التحويل");
 
-  const db = readDb();
-  const user = db.users.find((u) => u.id.toLowerCase() === String(userId).trim().toLowerCase());
-  if (!user) return res.status(401).json({ error: "الحساب غير موجود" });
-
-  const item = {
-    id: "DEP-" + Date.now(),
-    userId: user.id,
-    userName: user.name,
-    amount: Number(numAmount.toFixed(2)),
-    txRef: cleanRef.slice(0, 120),
-    status: "pending",
-    createdAt: new Date().toISOString(),
-    approvedAt: null
-  };
-  db.depositRequests.unshift(item);
-  writeDb(db);
+  const item = await commit((db) => {
+    const user = userFromToken(db, userId);
+    if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
+    const created = {
+      id: "DEP-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
+      userId: user.id,
+      userName: user.name,
+      amount: numAmount,
+      txRef: cleanRef,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      approvedAt: null
+    };
+    db.depositRequests.unshift(created);
+    return created;
+  });
   res.json({ ok: true, request: item });
-});
+}));
 
-app.post("/api/orders", async (req, res) => {
+app.post("/api/orders", route(async (req, res) => {
   const { userId, packageId, playerId, quantity } = req.body || {};
   const cleanPlayerId = String(playerId || "").trim();
-  if (!cleanPlayerId) {
-    return res.status(400).json({ error: "يرجى إدخال Player ID الخاص بـ Free Fire" });
-  }
+  if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
 
-  const db = readDb();
-  const user = db.users.find((u) => u.id.toLowerCase() === String(userId || "").trim().toLowerCase());
-  if (!user) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
+  const { order, balance } = await commit((db) => {
+    const user = userFromToken(db, userId);
+    if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
+    const pkg = db.packages.find((p) => p.id === packageId);
+    if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
 
-  const pkg = db.packages.find((p) => p.id === packageId);
-  if (!pkg) return res.status(404).json({ error: "الباقة غير موجودة" });
+    const current = Number(user.balance || 0);
+    const totalPrice = Number((Number(pkg.price) * qty).toFixed(2));
+    if (current < totalPrice) {
+      throw new HttpError(400, `رصيدك غير كافٍ (${current.toFixed(2)}). الإجمالي المطلوب ${totalPrice.toFixed(2)}. اشحن محفظتك عبر شام كاش أولاً.`);
+    }
+    user.balance = Number((current - totalPrice).toFixed(2));
 
-  const balance = Number(user.balance || 0);
-  const totalPrice = Number((Number(pkg.price) * qty).toFixed(2));
-  if (balance < totalPrice) {
-    return res.status(400).json({
-      error: `رصيدك غير كافٍ (${balance.toFixed(2)}). الإجمالي المطلوب ${totalPrice.toFixed(2)}. اشحن محفظتك عبر شام كاش أولاً.`
-    });
-  }
-
-  user.balance = Number((balance - totalPrice).toFixed(2));
-  const totalDiamonds = (Number(pkg.diamonds) || 0) * qty;
-
-  const order = {
-    id: "ORD-" + Date.now(),
-    userId: user.id,
-    playerId: cleanPlayerId.slice(0, 30),
-    packageId: pkg.id,
-    packageName: pkg.name,
-    quantity: qty,
-    totalDiamonds,
-    price: totalPrice,
-    status: "paid_from_wallet",
-    provider: null,
-    createdAt: new Date().toISOString()
-  };
-
-  db.orders.unshift(order);
-  writeDb(db);
+    const created = {
+      id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
+      userId: user.id,
+      playerId: cleanPlayerId,
+      packageId: pkg.id,
+      packageName: pkg.name,
+      quantity: qty,
+      totalDiamonds: (Number(pkg.diamonds) || 0) * qty,
+      price: totalPrice,
+      status: "paid_from_wallet",
+      provider: null,
+      createdAt: new Date().toISOString()
+    };
+    db.orders.unshift(created);
+    return { order: created, balance: user.balance };
+  });
 
   try {
     order.provider = await dispatchToG2Bulk(order);
-    const freshDb = readDb();
-    const stored = freshDb.orders.find((o) => o.id === order.id);
-    if (stored) stored.provider = order.provider;
-    writeDb(freshDb);
   } catch (err) {
     order.provider = { mode: "live", status: "dispatch_failed", error: err.message };
   }
+  await commit((db) => {
+    const stored = db.orders.find((o) => o.id === order.id);
+    if (stored) stored.provider = order.provider;
+  }).catch((err) => console.error(err));
 
-  res.json({ ok: true, balance: user.balance, order });
-});
+  res.json({ ok: true, balance, order });
+}));
 
-app.get("/api/admin/overview", checkAdminPass, (req, res) => {
+app.get("/api/admin/overview", limit(120), checkAdminPass, (req, res) => {
   const db = readDb();
   res.json({
     users: db.users.map(safeUser),
@@ -334,38 +429,68 @@ app.get("/api/admin/overview", checkAdminPass, (req, res) => {
   });
 });
 
-app.post("/api/admin/deposits/:id/approve", checkAdminPass, (req, res) => {
-  const db = readDb();
-  const dep = db.depositRequests.find((d) => d.id === req.params.id);
-  if (!dep) return res.status(404).json({ error: "طلب الإيداع غير موجود" });
-  if (dep.status !== "pending") {
-    return res.status(400).json({ error: "تمت معالجة هذا الطلب مسبقاً" });
-  }
+function pendingDeposit(db, id) {
+  const dep = db.depositRequests.find((d) => d.id === id);
+  if (!dep) throw new HttpError(404, "طلب الإيداع غير موجود");
+  if (dep.status !== "pending") throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
+  return dep;
+}
 
-  const user = db.users.find((u) => u.id === dep.userId);
-  if (!user) return res.status(404).json({ error: "المستخدم غير موجود" });
+app.post("/api/admin/deposits/:id/approve", limit(120), checkAdminPass, route(async (req, res) => {
+  const result = await commit((db) => {
+    const dep = pendingDeposit(db, req.params.id);
+    const user = db.users.find((u) => u.id === dep.userId);
+    if (!user) throw new HttpError(404, "المستخدم غير موجود");
+    user.balance = Number((Number(user.balance || 0) + Number(dep.amount)).toFixed(2));
+    dep.status = "approved";
+    dep.approvedAt = new Date().toISOString();
+    return { balance: user.balance, request: dep };
+  });
+  res.json({ ok: true, ...result });
+}));
 
-  user.balance = Number((Number(user.balance || 0) + Number(dep.amount)).toFixed(2));
-  dep.status = "approved";
-  dep.approvedAt = new Date().toISOString();
+app.post("/api/admin/deposits/:id/reject", limit(120), checkAdminPass, route(async (req, res) => {
+  const request = await commit((db) => {
+    const dep = pendingDeposit(db, req.params.id);
+    dep.status = "rejected";
+    dep.approvedAt = new Date().toISOString();
+    return dep;
+  });
+  res.json({ ok: true, request });
+}));
 
-  writeDb(db);
-  res.json({ ok: true, balance: user.balance, request: dep });
+function openOrder(db, id) {
+  const order = db.orders.find((o) => o.id === id);
+  if (!order) throw new HttpError(404, "الطلب غير موجود");
+  if (order.status !== "paid_from_wallet") throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
+  return order;
+}
+
+app.post("/api/admin/orders/:id/done", limit(120), checkAdminPass, route(async (req, res) => {
+  await commit((db) => { openOrder(db, req.params.id).status = "done"; });
+  res.json({ ok: true });
+}));
+
+app.post("/api/admin/orders/:id/refund", limit(120), checkAdminPass, route(async (req, res) => {
+  await commit((db) => {
+    const order = openOrder(db, req.params.id);
+    const user = db.users.find((u) => u.id === order.userId);
+    if (!user) throw new HttpError(404, "المستخدم غير موجود");
+    user.balance = Number((Number(user.balance || 0) + Number(order.price)).toFixed(2));
+    order.status = "refunded";
+  });
+  res.json({ ok: true });
+}));
+
+app.use((err, req, res, next) => {
+  const status = err.status || 500;
+  if (status === 500) console.error(err);
+  res.status(status).json({ error: status === 500 ? "حدث خطأ، حاول مرة أخرى" : err.message });
 });
 
-app.post("/api/admin/deposits/:id/reject", checkAdminPass, (req, res) => {
-  const db = readDb();
-  const dep = db.depositRequests.find((d) => d.id === req.params.id);
-  if (!dep) return res.status(404).json({ error: "طلب الإيداع غير موجود" });
-  if (dep.status !== "pending") {
-    return res.status(400).json({ error: "تمت معالجة هذا الطلب مسبقاً" });
-  }
-  dep.status = "rejected";
-  dep.approvedAt = new Date().toISOString();
-  writeDb(db);
-  res.json({ ok: true, request: dep });
-});
-
-app.listen(PORT, () => {
-  console.log(`NexusTopUp v4.2 running on http://localhost:${PORT}`);
-});
+loadDb()
+  .then(() => app.listen(PORT, () => console.log(`M.G Store running on http://localhost:${PORT}`)))
+  .catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });

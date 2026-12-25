@@ -1,80 +1,74 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>لوحة الأدمن — NexusTopUp</title>
-  <style>
-    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; background: #07110c; color: #ecfdf5; padding: 14px; }
-    .wrap { max-width: 720px; margin: 0 auto; }
-    .box { background: #0e1d15; border: 1px solid #1f3d2d; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-    input, button { border-radius: 10px; padding: 10px 12px; font-size: 14px; border: 0; }
-    input { background: #07110c; color: #fff; border: 1px solid #1f3d2d; }
-    button { cursor: pointer; font-weight: 700; }
-    .btn-green { background: #16a34a; color: #fff; }
-    .btn-red { background: #dc2626; color: #fff; }
-    .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #1f3d2d; }
-    .row:last-child { border-bottom: 0; }
-    .muted { color: #9ec5b0; font-size: 12px; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M.G Store — الأدمن</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <div class="wrap">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <h2 style="margin:0">لوحة الأدمن</h2>
-      <a href="/" style="color:#86efac;text-decoration:none;font-weight:700">العودة للمتجر</a>
+<div class="toast" id="toast" hidden></div>
+<main class="wrap">
+  <div class="logo" style="margin-bottom:14px">M.G <b>Admin</b></div>
+  <form class="card" id="login">
+    <input class="input" id="pass" type="password" placeholder="كلمة مرور الأدمن" required>
+    <button class="btn">دخول</button>
+  </form>
+  <div id="panel" hidden>
+    <div class="tabs">
+      <button class="on" data-tab="deposits">الإيداعات</button>
+      <button data-tab="orders">الطلبات</button>
+      <button data-tab="users">الزبائن</button>
     </div>
-
-    <div class="box" id="authBox">
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <input id="passInput" type="password" placeholder="كلمة السر (1234)" />
-        <button class="btn-green" onclick="loadAdmin()">دخول</button>
-      </div>
-    </div>
-
-    <div id="panel" style="display:none">
-      <div class="box"><h3 style="margin:0 0 8px">طلبات الإيداع</h3><div id="deps"></div></div>
-      <div class="box"><h3 style="margin:0 0 8px">أرصدة المستخدمين</h3><div id="users"></div></div>
-      <div class="box"><h3 style="margin:0 0 8px">الطلبات</h3><div id="orders"></div></div>
-    </div>
+    <button class="btn ghost" id="refresh" style="margin-bottom:12px">تحديث</button>
+    <div class="card" id="list"></div>
   </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+let pass = "", data = null, tab = "deposits";
 
-  <script>
-    let pass = sessionStorage.getItem("nexus_admin_pass") || "";
-    if (pass) { document.getElementById("passInput").value = pass; loadAdmin(); }
-
-    async function loadAdmin() {
-      pass = document.getElementById("passInput").value.trim();
-      const res = await fetch("/api/admin/overview", { headers: { "x-admin-pass": pass } });
-      if (!res.ok) return alert("كلمة السر غير صحيحة");
-      sessionStorage.setItem("nexus_admin_pass", pass);
-      const data = await res.json();
-      document.getElementById("authBox").style.display = "none";
-      document.getElementById("panel").style.display = "block";
-
-      document.getElementById("deps").innerHTML = data.depositRequests.length ? data.depositRequests.map((d) => `
-        <div class="row">
-          <div><strong>${d.userId}</strong> — ${Number(d.amount).toFixed(2)}<div class="muted">${d.txRef} | ${d.status}</div></div>
-          ${d.status === "pending" ? `<div style="display:flex;gap:6px"><button class="btn-green" onclick="act('${d.id}','approve')">موافقة</button><button class="btn-red" onclick="act('${d.id}','reject')">رفض</button></div>` : ""}
-        </div>
-      `).join("") : "<div class='muted'>لا توجد طلبات إيداع.</div>";
-
-      document.getElementById("users").innerHTML = data.users.length ? data.users.map((u) => `
-        <div class="row"><strong>${u.name || u.id}</strong><div class="muted">${u.provider || "local"}</div><div>${Number(u.balance || 0).toFixed(2)}</div></div>
-      `).join("") : "<div class='muted'>لا يوجد مستخدمون مسجلون بعد.</div>";
-
-      document.getElementById("orders").innerHTML = data.orders.length ? data.orders.map((o) => `
-        <div class="row"><div><strong>${o.packageName}</strong> × ${o.quantity || 1}<div class="muted">${o.userId} — ID: ${o.playerId} | جواهر: ${o.totalDiamonds || 0}</div></div><div>${Number(o.price).toFixed(2)}</div></div>
-      `).join("") : "<div class='muted'>لا توجد طلبات.</div>";
-    }
-
-    async function act(id, type) {
-      const res = await fetch(`/api/admin/deposits/${id}/${type}`, {
-        method: "POST", headers: { "x-admin-pass": pass }
-      });
-      if (!res.ok) return alert("فشل الإجراء");
-      loadAdmin();
-    }
-  </script>
+function toast(msg) {
+  $("toast").textContent = msg; $("toast").hidden = false;
+  clearTimeout(window.t); window.t = setTimeout(() => $("toast").hidden = true, 3500);
+}
+async function api(url, method = "GET") {
+  const res = await fetch(url, { method, headers: { "x-admin-pass": pass } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "حدث خطأ");
+  return body;
+}
+async function load() {
+  data = await api("/api/admin/overview");
+  $("login").hidden = true; $("panel").hidden = false;
+  render();
+}
+function actions(kind, id, yes, yesText, no, noText) {
+  return `<div class="acts"><button class="btn" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${yes}">${yesText}</button><button class="btn ghost" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${no}">${noText}</button></div>`;
+}
+function render() {
+  const rows = {
+    deposits: () => data.depositRequests.map((d) => `<div class="row"><div><b>${esc(d.userName)}</b> — ${Number(d.amount).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef)}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : "مرفوض"}</span>`}</div>`),
+    orders: () => data.orders.map((o) => `<div class="row"><div><b>${esc(o.userId)}</b> — ${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">Player ID: ${esc(o.playerId)} · ${Number(o.price).toFixed(2)}</div></div>${o.status === "paid_from_wallet" ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${o.status === "done" ? "تم" : "مسترجع"}</span>`}</div>`),
+    users: () => data.users.map((u) => `<div class="row"><div>${esc(u.name)}<div class="muted">${esc(u.contact)}</div></div><b>${Number(u.balance).toFixed(2)}</b></div>`)
+  }[tab]();
+  $("list").innerHTML = rows.join("") || '<p class="muted">لا يوجد شيء بعد.</p>';
+}
+$("login").onsubmit = (e) => { e.preventDefault(); pass = $("pass").value; load().catch((err) => toast(err.message)); };
+$("refresh").onclick = () => load().catch((err) => toast(err.message));
+document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+  render();
+});
+$("list").onclick = async (e) => {
+  const b = e.target.closest("[data-url]");
+  if (!b || !confirm("متأكد: " + b.textContent + "؟")) return;
+  b.disabled = true;
+  try { await api(b.dataset.url, "POST"); await load(); } catch (err) { toast(err.message); b.disabled = false; }
+};
+</script>
 </body>
 </html>
