@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فحص ID</title>
+<style>
+body{margin:0;padding:16px;background:#000;color:#fff;font-family:system-ui,Tahoma,sans-serif}
+main{max-width:460px;margin:auto}
+input,button{width:100%;box-sizing:border-box;border-radius:12px;padding:14px;font-size:16px;margin-bottom:10px;border:1px solid #333;background:#101010;color:#fff}
+button{background:#22c55e;color:#04130a;border:0;font-weight:800}
+.row{border:1px solid #272727;border-radius:12px;padding:12px;margin-bottom:8px;overflow-wrap:anywhere}
+.ok{border-color:#22c55e;color:#22c55e}
+</style>
+</head>
+<body>
+<main>
+<h2>فحص Player ID (بدون شراء)</h2>
+<form id="f">
+  <input id="pass" type="password" placeholder="كلمة مرور الأدمن" required>
+  <input id="pid" inputmode="numeric" placeholder="Player ID" required>
+  <button id="btn">افحص كل المناطق</button>
+</form>
+<div id="out"></div>
+</main>
+<script>
+const out = document.getElementById("out"), btn = document.getElementById("btn");
+function row(text, ok) {
+  const d = document.createElement("div");
+  d.className = "row" + (ok ? " ok" : "");
+  d.textContent = text;
+  out.appendChild(d);
+}
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  btn.disabled = true; out.textContent = "جاري الفحص...";
+  try {
+    const res = await fetch("/api/admin/check-id", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-pass": document.getElementById("pass").value },
+      body: JSON.stringify({ playerId: document.getElementById("pid").value.trim() })
+    });
+    const data = await res.json();
+    out.textContent = "";
+    if (!res.ok) row(data.error || "خطأ");
+    else data.results.sort((a, b) => b.ok - a.ok).forEach((r) => row((r.ok ? "✅ " : "❌ ") + r.code + " — " + r.info, r.ok));
+  } catch { out.textContent = "تعذر الاتصال"; }
+  btn.disabled = false;
+};
+</script>
+</body>
+</html>

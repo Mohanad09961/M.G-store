@@ -18,7 +18,6 @@ const DB_KEY = "mgstore:db";
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
-const G2BULK_DEFAULT_GAME = (process.env.G2BULK_GAME || "freefire_global").trim();
 
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
 
@@ -58,7 +57,7 @@ function defaultDb() {
       { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 5.85 }
     ],
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
-    g2: { game: G2BULK_DEFAULT_GAME, map: {} },
+    g2: { game: "", map: {} },
     users: [],
     depositRequests: [],
     orders: []
@@ -87,7 +86,7 @@ function normalize(data) {
   return {
     packages: base.packages.map((p) => ({ ...p, price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : p.price })),
     prices,
-    g2: { game: (data.g2?.game || G2BULK_DEFAULT_GAME), map: data.g2?.map || {} },
+    g2: { game: data.g2?.game || "", map: data.g2?.map || {} },
     rate: Number(data.rate) > 0 ? Number(data.rate) : base.rate,
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
@@ -450,18 +449,17 @@ app.post("/api/check-player", limit(60), route(async (req, res) => {
   const { userId, playerId } = req.body || {};
   const db = readDb();
   if (!userFromToken(db, userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
-  const cleanId = String(playerId || "").trim().replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
-  if (!/^\d{5,20}$/.test(cleanId)) throw new HttpError(400, "Player ID غير صحيح");
+  if (!/^\d{5,20}$/.test(String(playerId || ""))) throw new HttpError(400, "Player ID غير صحيح");
   if (!db.g2.game) return res.json({ ok: true, name: null });
+  let result = null;
   try {
-    const result = await g2("/v1/games/checkPlayerId", { body: { game: db.g2.game, user_id: cleanId } });
-    if (result && result.valid === "valid") {
-      return res.json({ ok: true, name: result?.name || null });
-    }
+    result = await g2("/v1/games/checkPlayerId", { body: { game: db.g2.game, user_id: String(playerId) } });
   } catch (err) {
+    if (err.code === 400) throw new HttpError(400, "Player ID غير موجود");
     console.error("G2Bulk check:", err.message);
   }
-  res.json({ ok: true, name: null, warning: "تعذر التحقق التلقائي من Player ID" });
+  if (result && result.valid !== "valid") throw new HttpError(400, "Player ID غير موجود");
+  res.json({ ok: true, name: result?.name || null });
 }));
 
 app.post("/api/orders", limit(60), route(async (req, res) => {
@@ -510,24 +508,39 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
 
 app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
   const db = readDb();
-  const out = { configured: Boolean(G2BULK_API_KEY), saved: { game: db.g2.game || G2BULK_DEFAULT_GAME, map: db.g2.map || {} }, balance: null, games: [], catalogues: [], error: null };
+  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: [], catalogues: [], error: null };
   if (!out.configured) return res.json(out);
   try {
     out.balance = (await g2("/v1/getMe")).balance ?? null;
     out.games = ((await g2("/v1/games")).games || []).map((x) => ({ code: x.code, name: x.name }));
-    const game = String(req.query.game || db.g2.game || G2BULK_DEFAULT_GAME);
-    if (game) {
-      try {
-        out.catalogues = (await g2(`/v1/games/${encodeURIComponent(game)}/catalogue`)).catalogues || [];
-      } catch (e) {
-        out.catalogues = [];
-        out.error = out.error || e.message;
-      }
-    }
+    const game = String(req.query.game || db.g2.game);
+    if (game) out.catalogues = (await g2(`/v1/games/${encodeURIComponent(game)}/catalogue`)).catalogues || [];
   } catch (err) {
     out.error = err.message;
   }
   res.json(out);
+}));
+
+// فحص ID على كل مناطق Free Fire — فحص فقط، لا يشتري ولا يخصم شيئاً
+app.post("/api/admin/check-id", checkAdminPass, route(async (req, res) => {
+  const playerId = String(req.body?.playerId || "").trim();
+  if (!/^\d{5,20}$/.test(playerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً");
+  if (!G2BULK_API_KEY) throw new HttpError(400, "مفتاح G2Bulk غير موجود في Render");
+  let games;
+  try {
+    games = ((await g2("/v1/games")).games || []).filter((x) => /^free_?fire/i.test(x.code));
+  } catch (err) {
+    throw new HttpError(502, "G2Bulk: " + err.message);
+  }
+  const results = await Promise.all(games.map(async (game) => {
+    try {
+      const r = await g2("/v1/games/checkPlayerId", { body: { game: game.code, user_id: playerId } });
+      return { code: game.code, ok: r.valid === "valid", info: r.name || r.valid || "" };
+    } catch (err) {
+      return { code: game.code, ok: false, info: (err.code || "") + " " + err.message };
+    }
+  }));
+  res.json({ results });
 }));
 
 app.get("/api/admin/overview", checkAdminPass, (req, res) => {
