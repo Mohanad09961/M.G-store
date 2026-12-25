@@ -18,8 +18,11 @@ const DB_KEY = "mgstore:db";
 // سعر الدولار بالليرة السورية — غيّره من Render > Environment (USD_RATE)
 const USD_RATE = Number(process.env.USD_RATE) > 0 ? Number(process.env.USD_RATE) : 150;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
-const G2BULK_BASE_URL = process.env.G2BULK_BASE_URL || "";
+// الشحن التلقائي يعمل فقط عند وضع G2BULK_API_KEY في Render > Environment
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
+const G2BULK_URL = (process.env.G2BULK_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
+const G2BULK_GAME = process.env.G2BULK_GAME || "freefire_global";
+const CATALOGUE = { "ff-110": "110", "ff-341": "341", "ff-572": "572", "ff-1166": "1166", "ff-week": "Weekly Membership", "ff-month": "Monthly Membership" };
 
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
 
@@ -214,30 +217,101 @@ async function verifyGoogleCredential(credential) {
   return payload;
 }
 
-async function dispatchToG2Bulk(order) {
-  if (!G2BULK_BASE_URL || !G2BULK_API_KEY) {
-    return { mode: "simulated", status: "queued_manual", providerRef: "SIM-" + Date.now() };
-  }
-  const endpoint = `${G2BULK_BASE_URL.replace(/\/+$/g, "")}/v1/orders`;
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${G2BULK_API_KEY}`
-    },
-    body: JSON.stringify({
-      external_order_id: order.id,
-      product_id: order.packageId,
-      player_id: order.playerId,
-      quantity: order.quantity || 1
-    })
+// ===== الربط مع G2Bulk =====
+async function g2bulk(path, body, headers = {}) {
+  const resp = await fetch(G2BULK_URL + path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", "X-API-Key": G2BULK_API_KEY, ...headers },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(15000)
   });
   const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    return { mode: "live", status: "provider_error", error: json.message || "G2Bulk error" };
+  if (!resp.ok || json.success === false) {
+    const err = new Error(json.message || "G2Bulk " + resp.status);
+    err.code = resp.status;
+    throw err;
   }
-  return { mode: "live", status: "processing", providerRef: json.id || json.order_id || null };
+  return json;
 }
+
+function refund(db, order, note) {
+  const user = db.users.find((u) => u.id === order.userId);
+  if (user) user.balance = Number((Number(user.balance || 0) + Number(order.price)).toFixed(2));
+  order.status = "refunded";
+  order.note = note;
+}
+
+function updateOrder(id, from, change) {
+  return commit((db) => {
+    const order = db.orders.find((o) => o.id === id);
+    if (order && order.status === from) change(db, order);
+  });
+}
+
+async function sendOrder(order) {
+  const body = { catalogue_name: CATALOGUE[order.packageId], player_id: order.playerId, remark: order.id };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // نفس المفتاح في إعادة المحاولة = لا يُخصم الطلب مرتين
+      const data = await g2bulk(`/v1/games/${G2BULK_GAME}/order`, body, { "X-Idempotency-Key": order.key });
+      if (!data.order?.order_id) throw new Error("رد بدون رقم طلب");
+      return updateOrder(order.id, "sending", (db, o) => { o.status = "processing"; o.providerId = data.order.order_id; });
+    } catch (err) {
+      // رفض صريح: لم يتم الشحن، نعيد الرصيد
+      if (err.code === 400) return updateOrder(order.id, "sending", (db, o) => refund(db, o, err.message));
+      // مشكلة في المفتاح أو ضغط: يتحول للتنفيذ اليدوي
+      if ([401, 403, 429].includes(err.code)) return updateOrder(order.id, "sending", (db, o) => { o.status = "paid_from_wallet"; o.note = err.message; });
+      // انقطاع أو خطأ غير معروف: لا نسترجع تلقائياً لأن الطلب قد يكون وصل
+      if (attempt >= 3) return updateOrder(order.id, "sending", (db, o) => { o.status = "review"; o.note = err.message; });
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+}
+
+let polling = false;
+async function checkOrders() {
+  if (!G2BULK_API_KEY || polling || !cache) return;
+  polling = true;
+  try {
+    for (const order of cache.orders.filter((o) => o.status === "processing")) {
+      try {
+        const data = await g2bulk("/v1/games/order/status", { game: G2BULK_GAME, order_id: order.providerId });
+        const status = data.order?.status;
+        if (status === "COMPLETED") await updateOrder(order.id, "processing", (db, o) => { o.status = "done"; });
+        if (status === "FAILED") await updateOrder(order.id, "processing", (db, o) => refund(db, o, "فشل الشحن"));
+      } catch (err) {
+        console.error("status", order.id, err.message);
+      }
+    }
+  } finally {
+    polling = false;
+  }
+}
+
+// يمنع البيع بخسارة إذا ارتفعت تكلفة المزود
+async function checkCost(pkg) {
+  let item;
+  try {
+    const data = await g2bulk(`/v1/games/${G2BULK_GAME}/catalogue`);
+    item = data.catalogues.find((c) => c.name === CATALOGUE[pkg.id]);
+  } catch (err) {
+    console.error("catalogue", err.message);
+    throw new HttpError(503, "خدمة الشحن غير متاحة حالياً، جرب بعد قليل");
+  }
+  if (!item || Number(item.amount) > Number(pkg.price)) {
+    console.error("price", pkg.id, "cost:", item?.amount, "price:", pkg.price);
+    throw new HttpError(503, "هذه الباقة متوقفة مؤقتاً");
+  }
+}
+
+app.post("/api/check-player", (req, res, next) => limit(60)(req, res, next), route(async (req, res) => {
+  const { userId, playerId } = req.body || {};
+  if (!userFromToken(readDb(), userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
+  if (!G2BULK_API_KEY) return res.json({ name: null });
+  const data = await g2bulk("/v1/games/checkPlayerId", { game: G2BULK_GAME, user_id: String(playerId || "") }).catch(() => null);
+  if (data?.valid === "invalid") throw new HttpError(400, "Player ID غير صحيح");
+  res.json({ name: data?.name || null });
+}));
 
 app.get("/api/config", (req, res) => {
   res.json({
@@ -389,50 +463,53 @@ app.post("/api/orders", route(async (req, res) => {
   if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
 
-  const { order, balance } = await commit((db) => {
+  const target = readDb().packages.find((p) => p.id === packageId);
+  if (!target) throw new HttpError(404, "الباقة غير موجودة");
+  const auto = Boolean(G2BULK_API_KEY);
+  if (auto) await checkCost(target);
+
+  const { orders, balance } = await commit((db) => {
     const user = userFromToken(db, userId);
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
     const pkg = db.packages.find((p) => p.id === packageId);
-    if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
 
     const current = Number(user.balance || 0);
     const totalPrice = Number((Number(pkg.price) * qty).toFixed(2));
     if (current < totalPrice) {
-      throw new HttpError(400, `رصيدك غير كافٍ (${current.toFixed(2)}). الإجمالي المطلوب ${totalPrice.toFixed(2)}. اشحن محفظتك عبر شام كاش أولاً.`);
+      throw new HttpError(400, `رصيدك غير كافٍ (${current.toFixed(2)}$). المطلوب ${totalPrice.toFixed(2)}$. اشحن محفظتك عبر شام كاش أولاً.`);
     }
     user.balance = Number((current - totalPrice).toFixed(2));
 
-    const created = {
+    // في الشحن التلقائي: كل باقة طلب مستقل
+    const count = auto ? qty : 1;
+    const units = auto ? 1 : qty;
+    const created = Array.from({ length: count }, () => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
+      key: crypto.randomUUID(),
       userId: user.id,
       playerId: cleanPlayerId,
       packageId: pkg.id,
       packageName: pkg.name,
-      quantity: qty,
-      totalDiamonds: (Number(pkg.diamonds) || 0) * qty,
-      price: totalPrice,
-      status: "paid_from_wallet",
-      provider: null,
+      quantity: units,
+      totalDiamonds: (Number(pkg.diamonds) || 0) * units,
+      price: Number((Number(pkg.price) * units).toFixed(2)),
+      status: auto ? "sending" : "paid_from_wallet",
       createdAt: new Date().toISOString()
-    };
-    db.orders.unshift(created);
-    return { order: created, balance: user.balance };
+    }));
+    db.orders.unshift(...created);
+    return { orders: created, balance: user.balance };
   });
 
-  try {
-    order.provider = await dispatchToG2Bulk(order);
-  } catch (err) {
-    order.provider = { mode: "live", status: "dispatch_failed", error: err.message };
-  }
-  await commit((db) => {
-    const stored = db.orders.find((o) => o.id === order.id);
-    if (stored) stored.provider = order.provider;
-  }).catch((err) => console.error(err));
+  res.json({ ok: true, balance, order: orders[0] });
 
-  res.json({ ok: true, balance, order });
+  if (auto) {
+    for (const order of orders) await sendOrder(order).catch((err) => console.error(err));
+  }
 }));
 
-app.get("/api/admin/overview", limit(120), checkAdminPass, (req, res) => {
+app.get("/api/admin/overview", limit(120), checkAdminPass, route(async (req, res) => {
+  await checkOrders();
+  const me = G2BULK_API_KEY ? await g2bulk("/v1/getMe").catch(() => null) : null;
   const db = readDb();
   res.json({
     users: db.users.map(safeUser),
@@ -440,9 +517,10 @@ app.get("/api/admin/overview", limit(120), checkAdminPass, (req, res) => {
     packages: db.packages,
     depositRequests: db.depositRequests,
     orders: db.orders,
-    g2bulkConfigured: Boolean(G2BULK_BASE_URL && G2BULK_API_KEY)
+    auto: Boolean(G2BULK_API_KEY),
+    providerBalance: me ? me.balance : null
   });
-});
+}));
 
 app.post("/api/admin/settings", limit(120), checkAdminPass, route(async (req, res) => {
   const rate = Number(req.body?.rate);
@@ -494,7 +572,7 @@ app.post("/api/admin/deposits/:id/reject", limit(120), checkAdminPass, route(asy
 function openOrder(db, id) {
   const order = db.orders.find((o) => o.id === id);
   if (!order) throw new HttpError(404, "الطلب غير موجود");
-  if (order.status !== "paid_from_wallet") throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
+  if (!["paid_from_wallet", "review"].includes(order.status)) throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
   return order;
 }
 
@@ -521,7 +599,15 @@ app.use((err, req, res, next) => {
 });
 
 loadDb()
-  .then(() => app.listen(PORT, () => console.log(`M.G Store running on http://localhost:${PORT}`)))
+  .then(async () => {
+    // طلبات انقطعت أثناء الإرسال (إعادة تشغيل) تحتاج مراجعة يدوية
+    if (cache.orders.some((o) => o.status === "sending")) {
+      await commit((db) => db.orders.forEach((o) => { if (o.status === "sending") o.status = "review"; }));
+    }
+    setInterval(() => checkOrders().catch((err) => console.error(err)), Number(process.env.POLL_MS) || 20000);
+    checkOrders().catch((err) => console.error(err));
+    app.listen(PORT, () => console.log(`M.G Store running on http://localhost:${PORT}`));
+  })
   .catch((err) => {
     console.error(err.message);
     process.exit(1);
