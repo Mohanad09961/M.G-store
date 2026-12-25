@@ -20,7 +20,7 @@
       <button type="button" id="tabReg">حساب جديد</button>
     </div>
     <input class="input" id="user" placeholder="اسم المستخدم" autocomplete="username" required>
-    <input class="input" id="pass" type="password" placeholder="كلمة المرور (4 أحرف على الأقل)" required minlength="4">
+    <input class="input" id="pass" type="password" placeholder="كلمة المرور" autocomplete="current-password" required>
     <input class="input" id="contact" placeholder="رقم هاتف (اختياري)" hidden>
     <button class="btn" id="authBtn">دخول</button>
   </form>
@@ -97,7 +97,7 @@ async function run(button, task) {
   if (button.disabled) return;
   button.disabled = true;
   try { await task(); } catch (e) { toast(e.message); }
-  button.disabled = false;
+  button.disabled = button.id === "deposit" && !state?.payment.rate;
 }
 
 function page(name) {
@@ -115,7 +115,8 @@ async function load() {
   $("balance").textContent = state.user.balance.toFixed(2);
   $("hello").textContent = "أهلاً " + state.user.name;
   $("address").textContent = state.payment.address;
-  $("rate").textContent = `سعر الصرف: 1$ = ${state.payment.rate} ليرة`;
+  $("rate").textContent = state.payment.rate ? `سعر الصرف: 1$ = ${state.payment.rate} ليرة` : "الإيداع متوقف مؤقتاً";
+  $("deposit").disabled = !state.payment.rate;
   $("packages").innerHTML = state.packages.map((p) => p.diamonds
     ? `<button class="pkg" data-id="${esc(p.id)}">💎 ${Number(p.diamonds)}<span>$${p.price.toFixed(2)}</span></button>`
     : `<button class="pkg wide" data-id="${esc(p.id)}">👑 ${esc(p.name)}<span>$${p.price.toFixed(2)}</span></button>`).join("");
@@ -136,7 +137,10 @@ function update() {
 function setMode(isReg) {
   register = isReg;
   $("tabReg").classList.toggle("on", isReg); $("tabLogin").classList.toggle("on", !isReg);
-  $("contact").hidden = !isReg; $("authBtn").textContent = isReg ? "إنشاء الحساب" : "دخول";
+  $("contact").hidden = !isReg;
+  $("pass").placeholder = isReg ? "كلمة المرور (8 أحرف على الأقل)" : "كلمة المرور";
+  $("pass").minLength = isReg ? 8 : 0;
+  $("pass").autocomplete = isReg ? "new-password" : "current-password"; $("authBtn").textContent = isReg ? "إنشاء الحساب" : "دخول";
 }
 $("tabLogin").onclick = () => setMode(false);
 $("tabReg").onclick = () => setMode(true);
@@ -151,19 +155,20 @@ $("authForm").onsubmit = (e) => {
 $("menuBtn").onclick = () => menu(true);
 $("shade").onclick = () => menu(false);
 $("logout").onclick = logout;
-document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => page(b.dataset.page));
+document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => { page(b.dataset.page); load(); });
 $("packages").onclick = (e) => { const b = e.target.closest(".pkg"); if (b) { selected = b.dataset.id; navigator.vibrate?.(15); update(); } };
 $("amount").oninput = () => {
   const usd = Math.floor((Math.round(Number($("amount").value)) * 100) / state.payment.rate) / 100;
-  $("converted").textContent = usd > 0 ? `سيضاف إلى رصيدك: $${usd.toFixed(2)}` : "";
+  $("converted").textContent = state.payment.rate && usd > 0 ? `سيضاف إلى رصيدك: $${usd.toFixed(2)}` : "";
 };
 $("minus").onclick = () => { qty = Math.max(1, qty - 1); update(); };
 $("plus").onclick = () => { qty = Math.min(50, qty + 1); update(); };
 $("copy").onclick = () => navigator.clipboard.writeText(state.payment.address).then(() => toast("تم نسخ العنوان"), () => toast("انسخه يدوياً"));
 $("buy").onclick = () => run($("buy"), async () => {
-  const playerId = $("playerId").value.trim();
+  const playerId = $("playerId").value.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632);
   if (!/^\d{5,20}$/.test(playerId)) return toast("أدخل Player ID صحيح (أرقام فقط)");
-  if (!confirm(`تأكيد الشحن إلى ID: ${playerId} بمبلغ ${$("total").textContent}؟`)) return;
+  const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId });
+  if (!confirm(`تأكيد الشحن إلى ${player.name ? player.name + " — " : ""}ID: ${playerId} بمبلغ ${$("total").textContent}؟`)) return;
   await api("/api/orders", { userId: localStorage.getItem(KEY), packageId: selected, playerId, quantity: qty });
   qty = 1; await load(); toast("تم استلام طلبك");
 });

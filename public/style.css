@@ -44,3 +44,4 @@ button,input{font-family:inherit}
 @keyframes up{from{opacity:0;transform:translateY(12px)}}
 @keyframes float{50%{transform:translateY(-5px)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.btn.ghost.danger{color:#ef4444;border-color:#ef4444}

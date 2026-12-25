@@ -23,6 +23,9 @@
       <button data-tab="settings">الأسعار</button>
     </div>
     <button class="btn ghost" id="refresh" style="margin-bottom:12px">تحديث</button>
+    <p class="muted" id="provider"></p>
+    <div class="grid" id="stats" style="margin-bottom:14px"></div>
+    <input class="input" id="search" type="search" placeholder="بحث...">
     <div class="card" id="list"></div>
     <form class="card" id="settings" hidden>
       <h2>سعر الصرف (ليرة لكل 1$)</h2>
@@ -43,41 +46,81 @@ function toast(msg) {
   clearTimeout(window.t); window.t = setTimeout(() => $("toast").hidden = true, 3500);
 }
 async function api(url, method = "GET", payload) {
-  const res = await fetch(url, { method, headers: { "x-admin-pass": pass, "Content-Type": "application/json" }, body: payload && JSON.stringify(payload) });
+  const options = { method, headers: { "x-admin-pass": pass } };
+  if (payload !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(payload);
+  }
+  let res;
+  try { res = await fetch(url, options); }
+  catch { throw new Error("تعذر الاتصال بالخادم. تحقق من الاتصال وحاول مجدداً."); }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "حدث خطأ");
+  if (!res.ok) throw new Error(body.error || `فشل الطلب (${res.status})`);
   return body;
 }
 async function load() {
-  data = await api("/api/admin/overview");
-  $("login").hidden = true; $("panel").hidden = false;
+  const result = await api("/api/admin/overview");
+  if (!result || typeof result !== "object") throw new Error("استجابة الخادم غير صالحة.");
+  data = result;
+  data.depositRequests = Array.isArray(data.depositRequests) ? data.depositRequests : [];
+  data.orders = Array.isArray(data.orders) ? data.orders : [];
+  data.users = Array.isArray(data.users) ? data.users : [];
+  data.packages = Array.isArray(data.packages) ? data.packages : [];
   fillSettings();
+  $("provider").textContent = !data.auto ? "الشحن: يدوي" : "الشحن: تلقائي · رصيدك عند G2Bulk: " + (data.providerBalance == null ? "تعذر جلبه (تأكد من المفتاح)" : "$" + Number(data.providerBalance).toFixed(2));
+  $("login").hidden = true;
+  $("panel").hidden = false;
   render();
 }
 function fillSettings() {
-  $("rate").value = data.rate;
-  $("prices").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)}<input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${Number(p.price)}" required></label>`).join("");
+  $("rate").value = data.rate ?? "";
+  $("prices").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)}<input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${esc(Number(p.price))}" required></label>`).join("");
 }
 function actions(kind, id, yes, yesText, no, noText) {
   return `<div class="acts"><button class="btn" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${yes}">${yesText}</button><button class="btn ghost" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${no}">${noText}</button></div>`;
 }
+function match(...fields) {
+  const q = $("search").value.trim().toLowerCase();
+  return !q || fields.some((f) => String(f ?? "").toLowerCase().includes(q));
+}
 function render() {
   $("settings").hidden = tab !== "settings";
   $("list").hidden = tab === "settings";
+  $("search").hidden = tab === "settings";
+  const stat = (label, value) => `<div class="card" style="margin:0"><div class="muted">${label}</div><div class="price">${value}</div></div>`;
+  $("stats").innerHTML = stat("الزبائن", data.users.length)
+    + stat("مجموع الأرصدة", "$" + data.users.reduce((s, u) => s + Number(u.balance || 0), 0).toFixed(2))
+    + stat("إيداعات بانتظارك", data.depositRequests.filter((d) => d.status === "pending").length)
+    + stat("طلبات مفتوحة", data.orders.filter((o) => !["done", "refunded"].includes(o.status)).length);
   if (tab === "settings") return;
+  const orderStatus = { done: "تم", refunded: "مسترجع", sending: "جاري الإرسال", processing: "قيد الشحن", review: "بحاجة للمراجعة", paid_from_wallet: "مدفوع من الرصيد" };
   const rows = {
-    deposits: () => data.depositRequests.map((d) => `<div class="row"><div><b>${esc(d.userName)}</b> — ${d.amountSyp ? Number(d.amountSyp) + " ل.س = " : ""}$${Number(d.amount).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef)}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : "مرفوض"}</span>`}</div>`),
-    orders: () => data.orders.map((o) => `<div class="row"><div><b>${esc(o.userId)}</b> — ${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">Player ID: ${esc(o.playerId)} · $${Number(o.price).toFixed(2)}</div></div>${o.status === "paid_from_wallet" ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${o.status === "done" ? "تم" : "مسترجع"}</span>`}</div>`),
-    users: () => data.users.map((u) => `<div class="row"><div>${esc(u.name)}<div class="muted">${esc(u.contact)}</div></div><b>$${Number(u.balance).toFixed(2)}</b></div>`)
+    deposits: () => data.depositRequests.filter((d) => match(d.userName, d.txRef)).map((d) => `<div class="row"><div><b>${esc(d.userName || "زبون")}</b> — ${Number(d.amountSyp) > 0 ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س = " : ""}$${Number(d.amount || 0).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef || "—")}${d.status === "pending" && !d.amountSyp ? " · ⚠️ طلب قديم: تأكد من العملة قبل القبول" : ""}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : d.status === "rejected" ? "مرفوض" : esc(d.status || "غير معروف")}</span>`}</div>`),
+    orders: () => data.orders.filter((o) => match(o.userId, o.playerId)).map((o) => `<div class="row"><div><b>${esc(o.userId || "زبون")}</b> — ${esc(o.packageName || "باقة")} × ${Number(o.quantity || 0)}<div class="muted">Player ID: ${esc(o.playerId || "—")} · $${Number(o.price || 0).toFixed(2)}${o.status === "review" ? " · ⚠️ تأكد من G2Bulk قبل أي إجراء" : ""}${o.note ? " · " + esc(o.note) : ""}</div></div>${["paid_from_wallet", "processing", "review"].includes(o.status) ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${esc(orderStatus[o.status] || o.status || "غير معروف")}</span>`}</div>`),
+    users: () => data.users.filter((u) => match(u.name, u.contact)).map((u) => `<div class="row"><div>${esc(u.name || "—")}<div class="muted">${esc(u.contact || "—")}</div><b class="price" style="font-size:16px">$${Number(u.balance || 0).toFixed(2)}</b></div><div class="acts"><button class="btn" data-balance="${esc(u.id)}">تعديل الرصيد</button><button class="btn ghost danger" data-delete="${esc(u.id)}">حذف</button></div></div>`)
   }[tab]();
   $("list").innerHTML = rows.join("") || '<p class="muted">لا يوجد شيء بعد.</p>';
 }
-$("login").onsubmit = (e) => { e.preventDefault(); pass = $("pass").value; load().catch((err) => toast(err.message)); };
+$("login").onsubmit = async (e) => {
+  e.preventDefault();
+  pass = $("pass").value.trim();
+  if (!pass) return toast("أدخل كلمة مرور الأدمن.");
+  const button = $("login").querySelector("button");
+  button.disabled = true;
+  try { await load(); $("pass").value = ""; }
+  catch (err) { pass = ""; toast(err.message); }
+  finally { button.disabled = false; }
+};
 $("settings").onsubmit = async (e) => {
   e.preventDefault();
-  const prices = Object.fromEntries([...document.querySelectorAll("#prices input")].map((i) => [i.dataset.id, i.value]));
-  try { await api("/api/admin/settings", "POST", { rate: $("rate").value, prices }); await load(); toast("تم الحفظ"); }
+  const prices = Object.fromEntries([...document.querySelectorAll("#prices input")].map((i) => [i.dataset.id, Number(i.value)]));
+  const rate = Number($("rate").value);
+  if (!Number.isFinite(rate) || rate <= 0 || Object.values(prices).some((price) => !Number.isFinite(price) || price <= 0)) return toast("تأكد من إدخال أسعار وأرقام صحيحة أكبر من صفر.");
+  const button = $("settings").querySelector("button");
+  if (button) button.disabled = true;
+  try { await api("/api/admin/settings", "POST", { rate, prices }); await load(); toast("تم الحفظ"); }
   catch (err) { toast(err.message); }
+  finally { if (button) button.disabled = false; }
 };
 $("refresh").onclick = () => load().catch((err) => toast(err.message));
 document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
@@ -85,11 +128,28 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
   render();
 });
+$("search").oninput = render;
 $("list").onclick = async (e) => {
-  const b = e.target.closest("[data-url]");
-  if (!b || !confirm("متأكد: " + b.textContent + "؟")) return;
+  const b = e.target.closest("button");
+  if (!b) return;
+  let url = b.dataset.url, method = "POST", payload;
+  const id = b.dataset.balance ?? b.dataset.delete;
+  const user = data.users.find((u) => u.id === id);
+  if (b.dataset.balance !== undefined) {
+    const input = prompt(`الرصيد الجديد بالدولار لـ ${user.name} (الحالي ${user.balance.toFixed(2)})`, user.balance.toFixed(2));
+    if (input === null) return;
+    const value = Number(input.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632).replace(/[٫,]/, "."));
+    if (!input.trim() || !Number.isFinite(value) || value < 0) return toast("رقم غير صحيح");
+    if (!confirm(`تغيير رصيد ${user.name} إلى $${value.toFixed(2)}؟`)) return;
+    url = `/api/admin/users/${encodeURIComponent(id)}/balance`;
+    payload = { balance: value, expected: user.balance };
+  } else if (b.dataset.delete !== undefined) {
+    if (!confirm(`حذف حساب ${user.name} نهائياً؟ رصيده $${user.balance.toFixed(2)} سيضيع.`)) return;
+    url = `/api/admin/users/${encodeURIComponent(id)}`;
+    method = "DELETE";
+  } else if (!url || !confirm("متأكد: " + b.textContent + "؟")) return;
   b.disabled = true;
-  try { await api(b.dataset.url, "POST"); await load(); } catch (err) { toast(err.message); b.disabled = false; }
+  try { await api(url, method, payload); await load(); toast("تم"); } catch (err) { toast(err.message); b.disabled = false; }
 };
 </script>
 </body>
