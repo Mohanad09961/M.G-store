@@ -279,18 +279,20 @@ async function pollOrders() {
   polling = true;
   try {
     for (const order of readDb().orders.filter((o) => o.status === "processing" && o.g2?.orderId)) {
-      const json = await g2("/v1/games/order/status", { body: { order_id: order.g2.orderId, game: order.g2.game } });
-      const status = String(json.order?.status || "").toUpperCase();
-      if (status !== "COMPLETED" && status !== "FAILED") continue;
-      await commit((db) => {
-        const o = db.orders.find((x) => x.id === order.id);
-        if (!o || o.status !== "processing") return;
-        if (status === "COMPLETED") o.status = "done";
-        else { refund(db, o); o.note = "فشل من G2Bulk وتم الاسترجاع تلقائياً"; }
-      });
+      try {
+        const json = await g2("/v1/games/order/status", { body: { order_id: order.g2.orderId, game: order.g2.game } });
+        const status = String(json.order?.status || "").toUpperCase();
+        if (status !== "COMPLETED" && status !== "FAILED") continue;
+        await commit((db) => {
+          const o = db.orders.find((x) => x.id === order.id);
+          if (!o || o.status !== "processing") return;
+          if (status === "COMPLETED") o.status = "done";
+          else { refund(db, o); o.note = "فشل من G2Bulk وتم الاسترجاع تلقائياً"; }
+        });
+      } catch (err) {
+        console.error("G2Bulk status:", order.id, err.message);
+      }
     }
-  } catch (err) {
-    console.error("G2Bulk status:", err.message);
   } finally {
     polling = false;
   }
