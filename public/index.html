@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M.G Store 🏴🏴 — متجر رقمي</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=7">
+<link rel="stylesheet" href="/style.css?v=8">
 <style>
 .pkg small{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .bar .muted{white-space:pre-line;line-height:1.45}
@@ -46,7 +46,7 @@
   <div class="shade" id="shade" hidden></div>
   <nav class="drawer" id="drawer">
     <div class="head">M.G <b>Store</b> <span class="flags">🏴🏴</span></div>
-    <button data-page="shop" class="on" style="--c:#22c55e"><i><svg viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20"/></svg></i>المتجر</button>
+    <button data-page="shop" class="on" style="--c:#22c55e"><i><svg viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20"/></svg></i>الأقسام</button>
     <button data-page="pay" style="--c:#fbbf24"><i><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M12 10v6M9 13h6M7 6l9-3 1 3"/></svg></i>شحن الرصيد (شام كاش)</button>
     <button data-page="orders" style="--c:#38bdf8"><i><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></i>طلباتي</button>
     <button data-page="deposits" style="--c:#a78bfa"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>طلبات الإيداع</button>
@@ -54,30 +54,45 @@
   </nav>
 
   <main class="wrap">
+    <!-- صفحة 1: الأقسام الرئيسية -->
     <div data-view="shop">
       <div class="card hero">
         <svg class="gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="#22c55e" d="M6 3h12l4 6-10 12L2 9z"/><path fill="#bbf7d0" d="M2 9h20L12 21z"/></svg>
         <div><h1>M.G Store الرقمي</h1><p id="hello"></p></div>
       </div>
 
-      <div class="card">
-        <input class="input" id="searchInput" placeholder="ابحث عن لعبة، أداة ذكاء اصطناعي، أو بطاقة..." style="margin:0">
+      <div class="card" style="padding:10px 12px">
+        <input class="input" id="searchInput" placeholder="بحث عن لعبة، تطبيق، أداة ذكاء اصطناعي..." style="margin:0">
       </div>
 
-      <div class="card" id="categoriesCard">
+      <div class="card">
         <h2><span class="num">1</span>الأقسام</h2>
         <div class="cat-grid" id="categories"></div>
       </div>
+    </div>
 
-      <div class="card" id="itemsCard" hidden>
-        <div class="cat-bar">
-          <h2 id="catTitle" style="margin:0">المنتجات</h2>
-          <button type="button" class="btn ghost" id="backToCats">← الأقسام</button>
-        </div>
+    <!-- صفحة 2: قائمة الألعاب داخل قسم الألعاب -->
+    <div data-view="games" hidden>
+      <div class="page-head">
+        <button type="button" class="btn ghost" id="backFromGames">← رجوع</button>
+        <h1>قسم الألعاب</h1>
+      </div>
+      <div class="game-grid" id="gamesList"></div>
+    </div>
+
+    <!-- صفحة 3: منتجات القسم أو اللعبة المختارة + الشراء -->
+    <div data-view="catalog" hidden>
+      <div class="page-head">
+        <button type="button" class="btn ghost" id="backFromCatalog">← رجوع</button>
+        <h1 id="catalogTitle">المنتجات</h1>
+      </div>
+
+      <div class="card">
+        <h2><span class="num">1</span>اختر الباقة</h2>
         <div class="grid" id="packages"></div>
       </div>
 
-      <div class="card" id="deliveryCard" hidden>
+      <div class="card" id="deliveryCard">
         <h2><span class="num">2</span>بيانات التسليم</h2>
         <div id="idFields" hidden>
           <input class="input" id="playerId" inputmode="numeric" placeholder="أدخل Player ID / UID">
@@ -89,12 +104,12 @@
         <p class="muted" id="deliveryHint" style="margin:0"></p>
       </div>
 
-      <div class="card qty" id="qtyCard" hidden>
+      <div class="card qty">
         <h2 style="margin:0"><span class="num">3</span>الكمية</h2>
         <div><button class="icon" id="minus" aria-label="إنقاص">−</button><span id="qty">1</span><button class="icon" id="plus" aria-label="زيادة">+</button></div>
       </div>
 
-      <div class="bar" id="buyBar" hidden><div>
+      <div class="bar"><div>
         <div><div class="price" id="total">0.00</div><div class="muted" id="summary"></div></div>
         <button class="btn" id="buy">تأكيد الشراء</button>
       </div></div>
@@ -122,8 +137,17 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const KEY = "mg_token";
-let state = null, currentCat = null, selected = null, qty = 1, register = false;
+let state = null, currentCat = null, currentGame = null, selected = null, qty = 1, register = false;
 let checked = null, checkTimer;
+
+const GAMES_META = [
+  { id: "freefire", name: "Free Fire", icon: "🔥" },
+  { id: "pubg", name: "PUBG Mobile", icon: "🎯" },
+  { id: "mlbb", name: "Mobile Legends", icon: "⚔️" },
+  { id: "codm", name: "COD Mobile", icon: "🪖" },
+  { id: "roblox", name: "Roblox", icon: "🧱" },
+  { id: "efootball", name: "eFootball", icon: "⚽" }
+];
 
 const syp = (usd) => state?.payment?.rate ? Math.ceil(usd * state.payment.rate - 1e-6).toLocaleString("en-US") + " ل.س" : "";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -153,59 +177,54 @@ function page(name) {
 function menu(open) { $("drawer").classList.toggle("open", open); $("shade").hidden = !open; }
 function logout() { localStorage.removeItem(KEY); location.reload(); }
 
-function visibleItems() {
-  const q = $("searchInput").value.trim().toLowerCase();
-  const list = state.packages || [];
-  if (q) return list.filter((p) => (p.name + " " + (p.category || "")).toLowerCase().includes(q));
-  if (!currentCat) return [];
-  return list.filter((p) => (p.category || "games") === currentCat);
-}
-
 function renderCategories() {
   const cats = state.categories || [];
   $("categories").innerHTML = cats.map((c) => {
     const count = (state.packages || []).filter((p) => (p.category || "games") === c.id).length;
-    return `<button type="button" class="cat-card ${currentCat === c.id ? "on" : ""}" data-cat="${esc(c.id)}">
-      <div class="cat-ico">${esc(c.icon || "📦")}</div>
+    return `<button type="button" class="cat-card" data-cat="${esc(c.id)}">
+      <div class="cat-ico">
+        <span>${esc(c.icon || "📦")}</span>
+        <span class="cat-badge">${esc(c.tag || c.id.toUpperCase())}</span>
+      </div>
       <div class="cat-title">${esc(c.name)}</div>
-      <div class="cat-sub">${count} منتج</div>
+      <div class="cat-sub">${count} باقة</div>
     </button>`;
   }).join("");
 }
 
-function renderItems() {
-  const q = $("searchInput").value.trim();
-  const showList = Boolean(q || currentCat);
-  $("categoriesCard").hidden = Boolean(q);
-  $("itemsCard").hidden = !showList;
-  if (!showList) {
-    selected = null;
-    $("deliveryCard").hidden = $("qtyCard").hidden = $("buyBar").hidden = true;
-    return;
-  }
-  const catObj = (state.categories || []).find((c) => c.id === currentCat);
-  $("catTitle").textContent = q ? `نتائج البحث: "${q}"` : (catObj?.name || "المنتجات");
-
-  const items = visibleItems();
-  if (!items.length) {
-    $("packages").innerHTML = '<p class="muted" style="grid-column:1/-1">لا توجد منتجات في هذا القسم حالياً.</p>';
-    selected = null;
-    $("deliveryCard").hidden = $("qtyCard").hidden = $("buyBar").hidden = true;
-    return;
-  }
-  if (!items.some((x) => x.id === selected)) selected = items[0].id;
-
-  $("packages").innerHTML = items.map((p) => {
-    const typeBadge = p.type === "code_delivery"
-      ? `كود فوري (${Number(p.stockCount || 0)} متوفر)`
-      : p.type === "manual" ? "تسليم يدوي" : "شحن مباشر ID";
-    return `<button type="button" class="pkg ${p.type === "manual" ? "wide" : ""}" data-id="${esc(p.id)}">
-      ${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)} · ${typeBadge}</small>
+function openGamesPage() {
+  currentCat = "games";
+  $("gamesList").innerHTML = GAMES_META.map((g) => {
+    const count = (state.packages || []).filter((p) => p.category === "games" && (p.game || "freefire") === g.id).length;
+    return `<button type="button" class="game-card" data-game="${esc(g.id)}">
+      <div class="game-ico">${g.icon}</div>
+      <div class="game-name">${esc(g.name)}</div>
+      <div class="cat-sub">${count} باقة</div>
     </button>`;
   }).join("");
+  page("games");
+}
 
-  $("deliveryCard").hidden = $("qtyCard").hidden = $("buyBar").hidden = false;
+function openCatalogPage(title, filterFn) {
+  const items = (state.packages || []).filter(filterFn);
+  $("catalogTitle").textContent = title;
+  if (!items.length) {
+    $("packages").innerHTML = '<p class="muted" style="grid-column:1/-1">لا توجد باقات متاحة حالياً.</p>';
+    selected = null;
+  } else {
+    selected = items[0].id;
+    $("packages").innerHTML = items.map((p) => {
+      const typeBadge = p.type === "code_delivery"
+        ? `كود فوري (${Number(p.stockCount || 0)} متوفر)`
+        : p.type === "manual" ? "تسليم يدوي" : "شحن مباشر ID";
+      return `<button type="button" class="pkg ${p.type === "manual" ? "wide" : ""}" data-id="${esc(p.id)}">
+        ${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)} · ${typeBadge}</small>
+      </button>`;
+    }).join("");
+  }
+  qty = 1;
   update();
+  page("catalog");
 }
 
 async function load() {
@@ -219,7 +238,6 @@ async function load() {
   $("deposit").disabled = !state.payment.rate;
 
   renderCategories();
-  renderItems();
 
   const orderStatus = { done: "تم التسليم", refunded: "مسترجع", processing: "قيد التنفيذ", review: "قيد المراجعة", paid_from_wallet: "بانتظار التفعيل" };
   $("orders").innerHTML = (state.myOrders || []).map((o) => `
@@ -238,7 +256,13 @@ async function load() {
 
 function update() {
   const p = (state.packages || []).find((x) => x.id === selected);
-  if (!p) return;
+  if (!p) {
+    $("deliveryCard").hidden = true;
+    $("total").textContent = "$0.00";
+    $("summary").textContent = "";
+    return;
+  }
+  $("deliveryCard").hidden = false;
   document.querySelectorAll(".pkg").forEach((b) => b.classList.toggle("on", b.dataset.id === selected));
 
   const type = p.type || "id_topup";
@@ -283,19 +307,34 @@ document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => { page
 $("categories").onclick = (e) => {
   const card = e.target.closest(".cat-card");
   if (!card) return;
-  currentCat = card.dataset.cat;
-  selected = null;
-  qty = 1;
-  renderCategories();
-  renderItems();
+  const catId = card.dataset.cat;
+  if (catId === "games") return openGamesPage();
+  currentGame = null;
+  currentCat = catId;
+  const catObj = (state.categories || []).find((c) => c.id === catId);
+  openCatalogPage(catObj?.name || "المنتجات", (p) => (p.category || "games") === catId);
 };
-$("backToCats").onclick = () => {
-  currentCat = null;
-  $("searchInput").value = "";
-  renderCategories();
-  renderItems();
+
+$("gamesList").onclick = (e) => {
+  const card = e.target.closest(".game-card");
+  if (!card) return;
+  const gId = card.dataset.game;
+  currentGame = gId;
+  const gObj = GAMES_META.find((g) => g.id === gId);
+  openCatalogPage(gObj?.name || "الألعاب", (p) => p.category === "games" && (p.game || "freefire") === gId);
 };
-$("searchInput").oninput = () => renderItems();
+
+$("backFromGames").onclick = () => page("shop");
+$("backFromCatalog").onclick = () => page(currentCat === "games" && currentGame ? "games" : "shop");
+
+$("searchInput").onkeydown = (e) => {
+  if (e.key !== "Enter") return;
+  const q = $("searchInput").value.trim().toLowerCase();
+  if (!q) return;
+  currentCat = null; currentGame = null;
+  openCatalogPage("بحث: " + $("searchInput").value.trim(), (p) => (p.name + " " + (p.game || "") + " " + (p.category || "")).toLowerCase().includes(q));
+};
+
 $("packages").onclick = (e) => { const b = e.target.closest(".pkg"); if (b) { selected = b.dataset.id; qty = 1; navigator.vibrate?.(15); update(); } };
 
 $("amount").oninput = () => {
