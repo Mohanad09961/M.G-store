@@ -372,11 +372,12 @@ const readPlayerId = () => $("playerId").value.trim().replace(/[٠-٩]/g, (d) =>
 function showPlayer(text, kind) { $("playerName").textContent = text; $("playerName").className = "status " + (kind || ""); $("playerName").hidden = !text; }
 
 async function checkPlayer(playerId) {
-  if (checked?.id === playerId) return checked;
+  const packageId = selected, key = packageId + ":" + playerId;
+  if (checked?.key === key) return checked;
   showPlayer("جاري التحقق...", "wait");
   try {
-    const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId });
-    const result = { id: playerId, name: player.name };
+    const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId, packageId });
+    const result = { key, name: player.name };
     if (readPlayerId() === playerId) {
       checked = result;
       showPlayer(player.name ? "✅ اسم اللاعب: " + player.name : "⚠️ تعذر جلب الاسم، تأكد من ID بنفسك", player.name ? "ok" : "wait");

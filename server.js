@@ -15,7 +15,7 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
-const PRICE_VERSION = 8; // أسعار الشرق الأوسط حسب كلفة G2Bulk (كانون الأول 2026)
+const PRICE_VERSION = 9; // أسعار الشرق الأوسط حسب كلفة G2Bulk (كانون الأول 2026)
 // باقات قديمة من db.json السابق (مو من باقات الشرق الأوسط) بتنشال عند الترقية
 const OBSOLETE_IDS = ["ff-341", "ff-572", "ff-1166", "ff-weekly"];
 // الأسعار يلي بتتحدث مرة وحدة على قاعدة البيانات الموجودة
@@ -68,20 +68,20 @@ function defaultDb() {
     categories: defaultCategories(),
     packages: [
       // 1. Free Fire
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 1.96, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.94, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.89, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.61, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 1.99, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.84, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 1.00, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 1.99, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.99, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.75, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.99, category: "games", game: "freefire", type: "id_topup" },
 
       // 2. PUBG Mobile
-      { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 0.96, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 1.00, category: "games", game: "pubg", type: "id_topup" },
       { id: "pubg-180", name: "180 UC PUBG Mobile", diamonds: 0, price: 3.65, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 4.86, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-660", name: "660 UC PUBG Mobile", diamonds: 0, price: 9.72, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-1800", name: "1800 UC PUBG Mobile", diamonds: 0, price: 24.30, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 4.99, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-660", name: "660 UC PUBG Mobile", diamonds: 0, price: 9.99, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-1800", name: "1800 UC PUBG Mobile", diamonds: 0, price: 24.99, category: "games", game: "pubg", type: "id_topup" },
 
       // 3. Mobile Legends
       { id: "mlbb-86", name: "86 Diamonds MLBB", diamonds: 0, price: 1.85, category: "games", game: "mlbb", type: "id_topup" },
@@ -458,6 +458,12 @@ async function g2(pathname, { body, headers } = {}) {
   return json;
 }
 
+// باقة G2Bulk لا ترتبط إلا بمنتج من نفس اللعبة
+function sameGame(pkg, code) {
+  const game = /^free_?fire/i.test(code) ? "freefire" : /^pubg/i.test(code) ? "pubg" : "";
+  return Boolean(game) && (pkg.game || (String(pkg.id).startsWith("ff-") ? "freefire" : "")) === game;
+}
+
 function refund(db, order) {
   const user = db.users.find((u) => u.id === order.userId);
   if (!user) throw new HttpError(404, "المستخدم غير موجود");
@@ -670,11 +676,13 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
 }));
 
 app.post("/api/check-player", limit(120), route(async (req, res) => {
-  const { userId, playerId } = req.body || {};
+  const { userId, playerId, packageId } = req.body || {};
   const db = readDb();
   if (!userFromToken(db, userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
   if (!/^\d{5,20}$/.test(String(playerId || ""))) throw new HttpError(400, "Player ID غير صحيح");
-  if (!db.g2.game) return res.json({ ok: true, name: null });
+  const pkg = db.packages.find((p) => p.id === packageId);
+  // ID لعبة أخرى لا يُفحص على لعبة G2Bulk المختارة
+  if (!db.g2.game || (pkg && !sameGame(pkg, db.g2.game))) return res.json({ ok: true, name: null });
   let result = null;
   try {
     result = await g2("/v1/games/checkPlayerId", { body: { game: db.g2.game, user_id: String(playerId) } });
@@ -726,7 +734,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       pulledCodes = db.codes[pkg.id].splice(0, qty);
     }
 
-    const catalogue = type === "id_topup" && G2BULK_API_KEY && db.g2.game && db.g2.map[pkg.id];
+    const catalogue = type === "id_topup" && G2BULK_API_KEY && db.g2.game && sameGame(pkg, db.g2.game) && db.g2.map[pkg.id];
     const created = Array.from({ length: qty }, (_, idx) => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
@@ -875,7 +883,7 @@ app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
     if (link) {
       db.g2 = { game: String(link.game || "").slice(0, 80), map: {} };
       for (const p of db.packages) {
-        if (link.map?.[p.id]) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
+        if (link.map?.[p.id] && sameGame(p, db.g2.game)) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
       }
     }
   });
