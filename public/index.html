@@ -230,7 +230,7 @@ function openCatalogPage(title, filterFn) {
     selected = items[0].id;
     $("packages").innerHTML = items.map((p) => {
       const typeBadge = p.type === "code_delivery"
-        ? (Number(p.stockCount) > 0 ? `كود فوري (${Number(p.stockCount)} متوفر)` : "غير متوفر حالياً")
+        ? (p.auto ? "كود فوري" : Number(p.stockCount) > 0 ? `كود فوري (${Number(p.stockCount)} متوفر)` : "غير متوفر حالياً")
         : p.type === "manual" ? "تسليم يدوي" : "شحن مباشر ID";
       const art = p.category === "games" ? p.game || "freefire" : p.category;
       return `<button type="button" class="pkg ${p.type === "manual" ? "wide" : ""}" data-id="${esc(p.id)}">

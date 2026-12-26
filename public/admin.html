@@ -27,6 +27,12 @@
     <div class="grid" id="stats" style="margin-bottom:14px"></div>
     <input class="input" id="search" type="search" placeholder="بحث...">
     <div class="card" id="list"></div>
+    <form class="card" id="vouchers" hidden>
+      <h2>أكواد تلقائية من G2Bulk</h2>
+      <p class="muted">الكود يُشترى فقط عندما يطلبه زبون. اختر لكل منتج الكود المطابق له (انتبه للبلد والقيمة).</p>
+      <div id="vlist"></div>
+      <button class="btn">حفظ الأكواد</button>
+    </form>
     <form class="card" id="settings" hidden>
       <h2>سعر الصرف (ليرة لكل 1$)</h2>
       <input class="input" id="rate" type="number" inputmode="decimal" step="any" min="1" required>
@@ -73,6 +79,7 @@ async function load() {
   data.packages = Array.isArray(data.packages) ? data.packages : [];
   fillSettings();
   await loadG2();
+  await loadVouchers();
   $("provider").textContent = data.auto ? "الشحن: تلقائي للباقات المربوطة" : "الشحن: يدوي";
   $("login").hidden = true;
   $("panel").hidden = false;
@@ -128,6 +135,38 @@ async function loadG2(picked) {
   warnLoss();
   g2Ready = true;
 }
+let vouchersReady = false;
+const BRANDS = [[/^card-apple/, /itunes|apple/i], [/^card-google/, /google play/i], [/^card-psn/, /playstation|psn/i], [/^card-xbox/, /xbox/i], [/^card-steam/, /steam/i],
+  [/^card-amazon/, /amazon/i], [/^card-netflix|^nf-/, /netflix/i], [/^tg-/, /telegram/i], [/^dc-/, /discord/i], [/^ai-chatgpt/, /chatgpt/i], [/^rbx-/, /roblox/i], [/^val-/, /valorant/i]];
+async function loadVouchers() {
+  vouchersReady = false;
+  let v;
+  try { v = await api("/api/admin/vouchers"); } catch (err) { return toast(err.message); }
+  if (!v.configured) return;
+  const rows = data.packages.filter((p) => p.type !== "id_topup").map((p) => {
+    const brand = BRANDS.find(([id]) => id.test(p.id));
+    const list = brand ? v.products.filter((x) => brand[1].test(x.category + " " + x.title)) : [];
+    if (!list.length) return "";
+    return `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-voucher="${esc(p.id)}" data-price="${Number(p.price)}"><option value="">بدون (يدوي)</option>${list.map((x) => `<option value="${Number(x.id)}" data-cost="${x.price}" ${v.saved[p.id] === x.id ? "selected" : ""}>${esc(x.title)} — كلفتك $${x.price.toFixed(2)}${x.stock ? "" : " (غير متوفر)"}</option>`).join("")}</select></label>`;
+  });
+  $("vlist").innerHTML = rows.join("") || '<p class="muted">لا توجد أكواد مطابقة.</p>';
+  const warn = () => document.querySelectorAll("[data-voucher]").forEach((s) => {
+    const cost = Number(s.selectedOptions[0]?.dataset.cost);
+    const loss = s.value && cost >= Number(s.dataset.price);
+    let note = s.parentElement.querySelector(".loss");
+    if (!note) { note = document.createElement("div"); note.className = "loss"; note.style.color = "#ef4444"; s.parentElement.appendChild(note); }
+    note.textContent = loss ? `⚠️ خسارة: الكلفة $${cost.toFixed(2)}، ارفع سعر البيع (لن يُشترى)` : "";
+  });
+  $("vlist").onchange = warn;
+  warn();
+  vouchersReady = true;
+}
+$("vouchers").onsubmit = async (e) => {
+  e.preventDefault();
+  const map = Object.fromEntries([...document.querySelectorAll("[data-voucher]")].map((s) => [s.dataset.voucher, s.value]));
+  try { await api("/api/admin/vouchers", "POST", { map }); await load(); toast("تم الحفظ"); }
+  catch (err) { toast(err.message); }
+};
 function actions(kind, id, yes, yesText, no, noText) {
   return `<div class="acts"><button class="btn" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${yes}">${yesText}</button><button class="btn ghost" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${no}">${noText}</button></div>`;
 }
@@ -137,6 +176,7 @@ function match(...fields) {
 }
 function render() {
   $("settings").hidden = tab !== "settings";
+  $("vouchers").hidden = tab !== "settings" || !vouchersReady;
   $("list").hidden = tab === "settings";
   $("search").hidden = tab === "settings";
   const stat = (label, value) => `<div class="card" style="margin:0"><div class="muted">${label}</div><div class="price">${value}</div></div>`;

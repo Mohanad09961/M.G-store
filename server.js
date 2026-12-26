@@ -298,7 +298,7 @@ function normalize(data) {
     codes: data.codes && typeof data.codes === "object" ? data.codes : {},
     prices,
     priceVersion: PRICE_VERSION,
-    g2: { game: data.g2?.game || "", games: data.g2?.games || {}, names: data.g2?.names || {}, map: data.g2?.map || {} },
+    g2: { game: data.g2?.game || "", games: data.g2?.games || {}, names: data.g2?.names || {}, map: data.g2?.map || {}, vouchers: data.g2?.vouchers || {} },
     rate: Number(data.rate) > 0 ? Number(data.rate) : base.rate,
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
@@ -501,6 +501,65 @@ async function sendToG2Bulk(order) {
   });
 }
 
+// ===== أكواد G2Bulk: لا يُشترى أي كود إلا بعد طلب زبون =====
+const voucherId = (db, pkg) => (G2BULK_API_KEY && pkg.type !== "id_topup" && db.g2.vouchers?.[pkg.id]) || null;
+const ownStock = (db, pkg) => (Array.isArray(db.codes?.[pkg.id]) ? db.codes[pkg.id].length : 0);
+
+function publicPackage(db, p) {
+  const stock = ownStock(db, p);
+  if (voucherId(db, p) && !(p.type === "code_delivery" && stock)) return { ...p, type: "code_delivery", auto: true, stockCount: 10 };
+  return { ...p, stockCount: stock };
+}
+
+async function finishVoucher(id, change) {
+  await commit((db) => {
+    const o = db.orders.find((x) => x.id === id);
+    if (o && (o.status === "sending" || o.status === "processing")) change(db, o);
+  });
+}
+
+async function buyVoucher(order) {
+  const refundIt = (note) => finishVoucher(order.id, (db, o) => { refund(db, o); o.note = note; });
+  let product;
+  try {
+    product = (await g2(`/v1/products/${order.g2.productId}`)).product;
+  } catch (err) {
+    return refundIt("تعذر الوصول للمورد وتم الاسترجاع");
+  }
+  // قبل الشراء: لا شيء انخصم من المورد، فالاسترجاع آمن
+  if (!(product?.stock >= 1)) return refundIt("الكود غير متوفر عند المورد وتم الاسترجاع");
+  if (!(Number(product.unit_price) > 0 && Number(product.unit_price) < Number(order.price))) return refundIt("سعر المورد تغير وتم الاسترجاع");
+  try {
+    const json = await g2(`/v1/products/${order.g2.productId}/purchase`, {
+      body: { quantity: 1, description: order.id },
+      headers: { "X-Idempotency-Key": order.g2.key }
+    });
+    const items = json.delivery_items || [];
+    if (!items.length && !json.order_id) throw new Error("رد غير مفهوم من G2Bulk");
+    await finishVoucher(order.id, (db, o) => {
+      if (json.order_id) o.g2.orderId = json.order_id;
+      if (items.length) { o.deliveredCode = items.join(" | "); o.status = "done"; }
+      else o.status = "processing";
+    });
+  } catch (err) {
+    // رفض صريح = لم يتم الشراء. أي شيء آخر (انقطاع/خطأ خادم) = مراجعة يدوية
+    if ([400, 401, 402, 403, 404, 422].includes(err.code)) return refundIt("رفض المورد الطلب وتم الاسترجاع");
+    await finishVoucher(order.id, (db, o) => { o.status = "review"; o.note = err.message; });
+  }
+}
+
+async function pollVoucher(order) {
+  let json;
+  try {
+    json = await g2(`/v1/orders/${order.g2.orderId}/delivery`);
+  } catch (err) {
+    if (err.code !== 410) throw err;
+    return finishVoucher(order.id, (db, o) => { o.status = "review"; o.note = "فشل التسليم عند G2Bulk، تأكد من استرجاع المبلغ هناك"; });
+  }
+  const items = json.delivery_items || [];
+  if (items.length) await finishVoucher(order.id, (db, o) => { o.deliveredCode = items.join(" | "); o.status = "done"; });
+}
+
 let polling = false;
 async function pollOrders() {
   if (polling || !G2BULK_API_KEY) return;
@@ -508,6 +567,7 @@ async function pollOrders() {
   try {
     for (const order of readDb().orders.filter((o) => o.status === "processing" && o.g2?.orderId)) {
       try {
+        if (order.g2.productId) { await pollVoucher(order); continue; }
         const json = await g2("/v1/games/order/status", { body: { order_id: order.g2.orderId, game: order.g2.game } });
         const status = String(json.order?.status || "").toUpperCase();
         if (status !== "COMPLETED" && status !== "FAILED") continue;
@@ -622,10 +682,7 @@ app.get("/api/bootstrap", (req, res) => {
   const hasQr = fs.existsSync(path.join(PUBLIC_DIR, "shamcash-qr.png"));
   res.json({
     categories: db.categories,
-    packages: db.packages.map((p) => ({
-      ...p,
-      stockCount: Array.isArray(db.codes?.[p.id]) ? db.codes[p.id].length : 0
-    })),
+    packages: db.packages.map((p) => publicPackage(db, p)),
     user: safeUser(user),
     customImages: fs.existsSync(path.join(PUBLIC_DIR, "img", "custom"))
       ? fs.readdirSync(path.join(PUBLIC_DIR, "img", "custom")).filter((f) => f.endsWith(".jpg")).map((f) => f.slice(0, -4))
@@ -710,7 +767,9 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
     if (Number(price) !== pkg.price) throw new HttpError(409, "تغير السعر، راجع السعر الجديد وأكد مرة ثانية");
 
-    const type = pkg.type || "id_topup";
+    const voucher = voucherId(db, pkg) && !(pkg.type === "code_delivery" && ownStock(db, pkg) >= qty) ? voucherId(db, pkg) : null;
+    if (voucher && qty > 10) throw new HttpError(400, "الحد الأقصى 10 أكواد بالطلب");
+    const type = voucher ? "voucher" : pkg.type || "id_topup";
     let cleanPlayerId = "";
     let cleanTarget = "";
 
@@ -751,13 +810,21 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       packageName: pkg.name,
       quantity: 1,
       price: pkg.price,
-      status: type === "code_delivery" ? "done" : (catalogue ? "sending" : "paid_from_wallet"),
-      g2: catalogue ? { game: code, catalogue, key: crypto.randomUUID() } : null,
+      status: type === "code_delivery" ? "done" : (catalogue || voucher ? "sending" : "paid_from_wallet"),
+      g2: voucher ? { productId: voucher, key: crypto.randomUUID() } : catalogue ? { game: code, catalogue, key: crypto.randomUUID() } : null,
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
     return { orders: created, balance: user.balance, deliveredCodes: pulledCodes };
   });
+
+  if (orders[0].g2?.productId) {
+    for (const order of orders) await buyVoucher(order).catch((err) => console.error(err));
+    const now = readDb().orders.filter((o) => orders.some((x) => x.id === o.id));
+    if (now.every((o) => o.status === "refunded")) throw new HttpError(409, "تعذر شراء الكود، رجع المبلغ لرصيدك");
+    const user = readDb().users.find((u) => u.id === orders[0].userId);
+    return res.json({ ok: true, balance: user.balance, order: now[0], deliveredCodes: now.map((o) => o.deliveredCode).filter(Boolean) });
+  }
 
   res.json({ ok: true, balance, order: orders[0], deliveredCodes });
 
@@ -822,6 +889,32 @@ app.get("/api/admin/overview", checkAdminPass, (req, res) => {
     auto: Boolean(G2BULK_API_KEY && (db.g2.game || Object.values(db.g2.games || {}).some(Boolean)))
   });
 });
+
+app.get("/api/admin/vouchers", checkAdminPass, route(async (req, res) => {
+  const db = readDb();
+  if (!G2BULK_API_KEY) return res.json({ configured: false });
+  let list;
+  try { list = (await g2("/v1/products")).products || []; }
+  catch (err) { throw new HttpError(502, "G2Bulk: " + err.message); }
+  res.json({
+    configured: true,
+    saved: db.g2.vouchers || {},
+    products: list.map((x) => ({ id: x.id, title: x.title, category: x.category_title || "", price: Number(x.unit_price), stock: x.stock }))
+  });
+}));
+
+app.post("/api/admin/vouchers", checkAdminPass, route(async (req, res) => {
+  const map = req.body?.map || {};
+  await commit((db) => {
+    const out = {};
+    for (const p of db.packages) {
+      const id = Number(map[p.id]);
+      if (p.type !== "id_topup" && Number.isInteger(id) && id > 0) out[p.id] = id;
+    }
+    db.g2.vouchers = out;
+  });
+  res.json({ ok: true });
+}));
 
 // إضافة أو تحديث منتج/قسم/نوع تسليم
 app.post("/api/admin/catalog", checkAdminPass, route(async (req, res) => {
@@ -916,7 +1009,7 @@ app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
     }
     db.rate = newRate;
     if (linked) {
-      db.g2 = { ...linked, map: {} };
+      db.g2 = { ...linked, map: {}, vouchers: db.g2.vouchers || {} };
       for (const p of db.packages) {
         if (link.map?.[p.id] && gameCode(db, p)) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
       }
