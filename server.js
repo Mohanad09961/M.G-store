@@ -49,12 +49,12 @@ function verifyPassword(password, stored) {
 
 function defaultCategories() {
   return [
-    { id: "games", name: "قسم الألعاب", icon: "🎮" },
-    { id: "apps", name: "قسم شحن التطبيقات", icon: "📱" },
-    { id: "ai", name: "أدوات الذكاء الاصطناعي", icon: "🤖" },
-    { id: "cards", name: "بطاقات رقمية", icon: "🎁" },
-    { id: "telecom", name: "قسم البيانات والاتصالات", icon: "📶" },
-    { id: "banks", name: "البنوك الرقمية", icon: "💳" }
+    { id: "games", name: "قسم الألعاب", icon: "🎮", tag: "GAMES" },
+    { id: "apps", name: "قسم شحن التطبيقات", icon: "📱", tag: "APPS" },
+    { id: "ai", name: "أدوات الذكاء الاصطناعي", icon: "🤖", tag: "AI TOOLS" },
+    { id: "cards", name: "بطاقات رقمية", icon: "🎁", tag: "GIFT CARDS" },
+    { id: "telecom", name: "البيانات والاتصالات", icon: "📶", tag: "CREDITS" },
+    { id: "banks", name: "البنوك الرقمية", icon: "💳", tag: "BANKS" }
   ];
 }
 
@@ -62,13 +62,19 @@ function defaultDb() {
   return {
     categories: defaultCategories(),
     packages: [
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98, category: "games", type: "id_topup" },
-      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2, category: "games", type: "id_topup" },
-      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99, category: "games", type: "id_topup" },
-      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95, category: "games", type: "id_topup" },
-      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7, category: "games", type: "id_topup" },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", type: "id_topup" },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9, category: "games", type: "id_topup" },
+      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9, category: "games", game: "freefire", type: "id_topup" },
+      { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 1.1, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 5.2, category: "games", game: "pubg", type: "id_topup" },
+      { id: "mlbb-86", name: "86 Diamonds MLBB", diamonds: 0, price: 1.5, category: "games", game: "mlbb", type: "id_topup" },
+      { id: "codm-80", name: "80 CP COD Mobile", diamonds: 0, price: 1.2, category: "games", game: "codm", type: "id_topup" },
+      { id: "rbx-400", name: "400 Robux", diamonds: 0, price: 5.5, category: "games", game: "roblox", type: "code_delivery" },
+      { id: "ef-130", name: "130 Coins eFootball", diamonds: 0, price: 1.3, category: "games", game: "efootball", type: "manual" },
       { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.2, category: "apps", type: "manual" },
       { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 20, category: "ai", type: "manual" },
       { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 10.5, category: "cards", type: "code_delivery" },
