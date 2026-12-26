@@ -6,6 +6,22 @@
 <title>M.G Store — شحن Free Fire</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
+<style>
+:root{--bg:#121815;--card:#1c2420;--card2:#26312b;--line:#313f37;--muted:#aab8b0}
+.top{background:#121815}.input,.pkg,.tabs button{background:#141b17}.pkg.on{background:#173324}
+.pkg small{display:block;margin-top:2px;color:#93a69b;font-size:12.5px;font-weight:400}
+.pkg.wide>div{text-align:left}
+.pkg:not(.wide):nth-child(5){grid-column:1/-1}
+.bar .muted{white-space:pre-line;line-height:1.5}
+.status{margin:0;font-weight:800;font-size:14px}.status.ok{color:var(--green)}.status.bad{color:#f87171}.status.wait{color:var(--muted)}
+.drawer{background:#1a221e}
+.drawer button{display:flex;align-items:center;gap:12px;background:#212b26;border-color:transparent;padding:10px}
+.drawer button.on{border-color:var(--c)}
+.drawer i{width:38px;height:38px;flex:none;border-radius:11px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.drawer svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.drawer .head{direction:ltr;font-weight:800;font-size:20px;padding:4px 6px 14px;margin-bottom:6px;border-bottom:1px solid var(--line)}.drawer .head b{color:var(--green)}
+.drawer #logout{margin-top:auto}
+</style>
 </head>
 <body>
 <div class="toast" id="toast" hidden></div>
@@ -33,11 +49,12 @@
   </header>
   <div class="shade" id="shade" hidden></div>
   <nav class="drawer" id="drawer">
-    <button data-page="shop">المتجر</button>
-    <button data-page="pay">شحن الرصيد (شام كاش)</button>
-    <button data-page="orders">طلباتي</button>
-    <button data-page="deposits">طلبات الإيداع</button>
-    <button id="logout">تسجيل خروج</button>
+    <div class="head">M.G <b>Store</b></div>
+    <button data-page="shop" class="on" style="--c:#22c55e"><i><svg viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20"/></svg></i>المتجر</button>
+    <button data-page="pay" style="--c:#fbbf24"><i><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M12 10v6M9 13h6M7 6l9-3 1 3"/></svg></i>شحن الرصيد (شام كاش)</button>
+    <button data-page="orders" style="--c:#38bdf8"><i><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></i>طلباتي</button>
+    <button data-page="deposits" style="--c:#a78bfa"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>طلبات الإيداع</button>
+    <button id="logout" style="--c:#f87171"><i><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg></i>تسجيل خروج</button>
   </nav>
 
   <main class="wrap">
@@ -47,8 +64,7 @@
         <div><h1>شحن جواهر Free Fire</h1><p id="hello"></p></div>
       </div>
       <div class="card"><h2><span class="num">1</span>Player ID</h2><input class="input" id="playerId" inputmode="numeric" placeholder="أدخل ID اللاعب">
-        <button type="button" class="btn ghost" id="verify">تحقق من ID</button>
-        <p id="playerName" style="margin:10px 0 0;font-weight:800" hidden></p>
+        <p class="status" id="playerName" aria-live="polite" hidden></p>
       </div>
       <div class="card"><h2><span class="num">2</span>اختر الباقة</h2><div class="grid" id="packages"></div></div>
       <div class="card qty"><h2 style="margin:0"><span class="num">3</span>الكمية</h2>
@@ -83,6 +99,8 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "mg_token";
 let state = null, selected = null, qty = 1, register = false;
+let checked = null, checkTimer;
+const syp = (usd) => state.payment.rate ? Math.ceil(usd * state.payment.rate - 1e-6).toLocaleString("en-US") + " ل.س" : "";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 function toast(msg) {
@@ -105,6 +123,7 @@ async function run(button, task) {
 
 function page(name) {
   document.querySelectorAll("[data-view]").forEach((v) => v.hidden = v.dataset.view !== name);
+  document.querySelectorAll("[data-page]").forEach((b) => b.classList.toggle("on", b.dataset.page === name));
   menu(false); scrollTo(0, 0);
 }
 function menu(open) { $("drawer").classList.toggle("open", open); $("shade").hidden = !open; }
@@ -121,8 +140,8 @@ async function load() {
   $("rate").textContent = state.payment.rate ? `سعر الصرف: 1$ = ${state.payment.rate} ليرة` : "الإيداع متوقف مؤقتاً";
   $("deposit").disabled = !state.payment.rate;
   $("packages").innerHTML = state.packages.map((p) => p.diamonds
-    ? `<button class="pkg" data-id="${esc(p.id)}">💎 ${Number(p.diamonds)}<span>$${p.price.toFixed(2)}</span></button>`
-    : `<button class="pkg wide" data-id="${esc(p.id)}">👑 ${esc(p.name)}<span>$${p.price.toFixed(2)}</span></button>`).join("");
+    ? `<button class="pkg" data-id="${esc(p.id)}">💎 ${Number(p.diamonds)}<span>$${p.price.toFixed(2)}</span><small>${syp(p.price)}</small></button>`
+    : `<button class="pkg wide" data-id="${esc(p.id)}">👑 ${esc(p.name)}<div><span>$${p.price.toFixed(2)}</span><small>${syp(p.price)}</small></div></button>`).join("");
   const orderStatus = { done: "تم الشحن", refunded: "مسترجع" };
   $("orders").innerHTML = state.myOrders.map((o) => `<div class="row"><div>${esc(o.packageName)} × ${Number(o.quantity)}<div class="muted">ID: ${esc(o.playerId)} · $${Number(o.price).toFixed(2)}</div></div><span class="tag ${o.status === "done" ? "ok" : ""}">${orderStatus[o.status] || "قيد التنفيذ"}</span></div>`).join("") || '<p class="muted">لا توجد طلبات بعد.</p>';
   const depStatus = { approved: "مقبول", rejected: "مرفوض" };
@@ -134,7 +153,7 @@ function update() {
   document.querySelectorAll(".pkg").forEach((b) => b.classList.toggle("on", b.dataset.id === selected));
   $("qty").textContent = qty;
   $("total").textContent = "$" + (p.price * qty).toFixed(2);
-  $("summary").textContent = p.diamonds ? p.diamonds * qty + " جوهرة" : p.name;
+  $("summary").textContent = [p.diamonds ? p.diamonds * qty + " جوهرة" : p.name, syp(p.price * qty)].filter(Boolean).join("\n");
 }
 
 function setMode(isReg) {
@@ -168,22 +187,35 @@ $("minus").onclick = () => { qty = Math.max(1, qty - 1); update(); };
 $("plus").onclick = () => { qty = Math.min(50, qty + 1); update(); };
 $("copy").onclick = () => navigator.clipboard.writeText(state.payment.address).then(() => toast("تم نسخ العنوان"), () => toast("انسخه يدوياً"));
 const readPlayerId = () => $("playerId").value.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632);
-function showPlayer(text) { $("playerName").textContent = text; $("playerName").hidden = !text; }
-$("playerId").oninput = () => showPlayer("");
-$("verify").onclick = () => run($("verify"), async () => {
-  const playerId = readPlayerId();
-  if (!/^\d{5,20}$/.test(playerId)) return toast("أدخل Player ID صحيح (أرقام فقط)");
-  showPlayer("جاري التحقق...");
+function showPlayer(text, kind) { $("playerName").textContent = text; $("playerName").className = "status " + (kind || ""); $("playerName").hidden = !text; }
+// تحقق من ID وأظهر النتيجة تحته
+async function checkPlayer(playerId) {
+  if (checked?.id === playerId) return checked;
+  showPlayer("جاري التحقق...", "wait");
   try {
     const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId });
-    if (readPlayerId() !== playerId) return;
-    showPlayer(player.name ? "✅ اسم اللاعب: " + player.name : "⚠️ تعذر جلب الاسم، تأكد من ID بنفسك");
-  } catch (e) { showPlayer(""); throw e; }
-});
+    const result = { id: playerId, name: player.name };
+    if (readPlayerId() === playerId) {
+      checked = result;
+      showPlayer(player.name ? "✅ اسم اللاعب: " + player.name : "⚠️ تعذر جلب الاسم، تأكد من ID بنفسك", player.name ? "ok" : "wait");
+    }
+    return result;
+  } catch (e) {
+    if (readPlayerId() === playerId) showPlayer("❌ " + e.message, "bad");
+    throw e;
+  }
+}
+// التحقق تلقائي بعد ما يخلص الزبون من الكتابة
+$("playerId").oninput = () => {
+  clearTimeout(checkTimer); showPlayer("");
+  const playerId = readPlayerId();
+  if (/^\d{8,20}$/.test(playerId)) checkTimer = setTimeout(() => checkPlayer(playerId).catch(() => {}), 900);
+};
 $("buy").onclick = () => run($("buy"), async () => {
   const playerId = readPlayerId();
   if (!/^\d{5,20}$/.test(playerId)) return toast("أدخل Player ID صحيح (أرقام فقط)");
-  const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId });
+  clearTimeout(checkTimer);
+  const player = await checkPlayer(playerId);
   if (!confirm(`تأكيد الشحن إلى ${player.name ? player.name + " — " : ""}ID: ${playerId} بمبلغ ${$("total").textContent}؟`)) return;
   await api("/api/orders", { userId: localStorage.getItem(KEY), packageId: selected, playerId, quantity: qty });
   qty = 1; await load(); toast("تم استلام طلبك");

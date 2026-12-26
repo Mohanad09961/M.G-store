@@ -92,8 +92,13 @@ async function loadG2(game) {
     : g.error ? "تعذر الاتصال بـ G2Bulk: " + g.error : "رصيدك عند G2Bulk: $" + Number(g.balance || 0).toFixed(2);
   if ($("g2box").hidden) return;
   const current = game ?? g.saved.game;
+  // اقتراح الباقة المطابقة إذا لم تكن مربوطة (لا يعتمد إلا بعد الضغط على حفظ)
+  const suggest = (p) => !/^free_?fire/i.test(current) ? "" : g.catalogues.find((c) => p.diamonds
+    ? String(c.name).replace(/,/g, "").match(/\d+/)?.[0] === String(p.diamonds)
+    : new RegExp(p.id === "ff-week" ? "weekly membership" : "monthly membership", "i").test(c.name))?.name;
+  const linked = (p) => (current === g.saved.game && g.saved.map[p.id]) || suggest(p);
   $("g2game").innerHTML = '<option value="">بدون (شحن يدوي)</option>' + g.games.map((x) => `<option value="${esc(x.code)}" ${x.code === current ? "selected" : ""}>${esc(x.name)} (${esc(x.code)})</option>`).join("");
-  $("g2map").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-map="${esc(p.id)}"><option value="">يدوي</option>${g.catalogues.map((c) => `<option value="${esc(c.name)}" ${current === g.saved.game && g.saved.map[p.id] === c.name ? "selected" : ""}>${esc(c.name)} — كلفتك $${Number(c.amount).toFixed(2)}</option>`).join("")}</select></label>`).join("");
+  $("g2map").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-map="${esc(p.id)}"><option value="">يدوي</option>${g.catalogues.map((c) => `<option value="${esc(c.name)}" ${linked(p) === c.name ? "selected" : ""}>${esc(c.name)} — كلفتك $${Number(c.amount).toFixed(2)}</option>`).join("")}</select></label>`).join("");
   const warnLoss = () => document.querySelectorAll("[data-map]").forEach((s) => {
     const cost = Number(g.catalogues.find((c) => c.name === s.value)?.amount);
     const price = Number(document.querySelector(`#prices input[data-id="${s.dataset.map}"]`)?.value);

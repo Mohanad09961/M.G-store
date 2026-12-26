@@ -15,6 +15,7 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
+const PRICE_VERSION = 2; // باقات الشرق الأوسط
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -49,12 +50,13 @@ function verifyPassword(password, stored) {
 function defaultDb() {
   return {
     packages: [
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.9 },
-      { id: "ff-341", name: "341 جوهرة Free Fire", diamonds: 341, price: 2.55 },
-      { id: "ff-572", name: "572 جوهرة Free Fire", diamonds: 572, price: 4.09 },
-      { id: "ff-1166", name: "1166 جوهرة Free Fire", diamonds: 1166, price: 8.09 },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 1.7 },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 5.85 }
+      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98 },
+      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2 },
+      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99 },
+      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95 },
+      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7 },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05 },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9 }
     ],
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
     g2: { game: "", map: {} },
@@ -82,10 +84,12 @@ async function redis(command) {
 
 function normalize(data) {
   const base = defaultDb();
-  const prices = data.prices || {};
+  // أول تشغيل بعد التحديث: نتجاهل الأسعار القديمة مرة واحدة
+  const prices = data.priceVersion === PRICE_VERSION ? data.prices || {} : {};
   return {
     packages: base.packages.map((p) => ({ ...p, price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : p.price })),
     prices,
+    priceVersion: PRICE_VERSION,
     g2: { game: data.g2?.game || "", map: data.g2?.map || {} },
     rate: Number(data.rate) > 0 ? Number(data.rate) : base.rate,
     users: Array.isArray(data.users) ? data.users : [],
@@ -447,7 +451,7 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
   res.json({ ok: true, request: item });
 }));
 
-app.post("/api/check-player", limit(60), route(async (req, res) => {
+app.post("/api/check-player", limit(120), route(async (req, res) => {
   const { userId, playerId } = req.body || {};
   const db = readDb();
   if (!userFromToken(db, userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
