@@ -39,7 +39,7 @@
       <h2>أسعار الباقات بالدولار</h2>
       <div id="prices"></div>
       <h2>ربط G2Bulk (شحن تلقائي)</h2>
-      <p class="muted" id="g2info"></p>
+      <p class="muted" id="g2info" style="white-space:pre-line"></p>
       <div id="g2box" hidden>
         <div id="g2map"></div>
       </div>
@@ -107,7 +107,9 @@ async function loadG2(picked) {
   const g = await api("/api/admin/g2bulk" + (picked ? "?" + new URLSearchParams(picked) : ""));
   $("g2box").hidden = !g.configured || !!g.error;
   $("g2info").textContent = !g.configured ? "أضف G2BULK_API_KEY في Render لتفعيل الربط."
-    : g.error ? "تعذر الاتصال بـ G2Bulk: " + g.error : "رصيدك عند G2Bulk: $" + Number(g.balance || 0).toFixed(2);
+    : g.error ? "تعذر الاتصال بـ G2Bulk: " + g.error : "رصيدك عند G2Bulk: $" + Number(g.balance || 0).toFixed(2)
+      + (g.auto ? " · ربط تلقائي (الشرق الأوسط): " + (Object.values(g.auto.games).join("، ") || "لا شيء") + (g.auto.mapped ? ` · تم ربط ${g.auto.mapped} باقة` : "") : "")
+      + [...(g.auto?.notes || []), ...(g.auto?.skipped || [])].map((n) => "\n⚠️ " + n).join("");
   if ($("g2box").hidden) return;
   $("g2map").innerHTML = Object.entries(G2_LOCAL).map(([local, title]) => {
     const saved = g.saved.games?.[local] || (local === "freefire" ? g.saved.game : "");

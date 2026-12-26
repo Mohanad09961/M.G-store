@@ -468,6 +468,70 @@ function gameCode(db, pkg) {
   return code && LINKABLE[local]?.test(code + " " + (db.g2.names?.[local] || "")) ? code : "";
 }
 
+// ===== ربط تلقائي: منطقة الشرق الأوسط + مطابقة الباقات مع كتالوج G2Bulk =====
+// يعبّي الناقص فقط (ما بيمسح اختيارات الأدمن). الأكواد (بطاقات/اشتراكات) تبقى يدوية لأنها تختلف بالبلد والقيمة
+const ME_RE = /middle[\s_-]?east|mena|saudi|(^|[^a-z])(me|sa|ksa)([^a-z]|$)/i;
+function suggestCatalogue(p, list) {
+  if (p.id === "ff-week" || p.id === "ff-month") {
+    const re = p.id === "ff-week" ? /^weekly membership$/i : /^monthly membership$/i;
+    return list.find((c) => re.test(String(c.name).trim()))?.name;
+  }
+  const amount = p.diamonds || String(p.name).match(/^\d+/)?.[0];
+  return amount && list.find((c) => new RegExp(`^${amount}\\s*(UC|CP|Diamonds)?$`, "i").test(String(c.name).replace(/,/g, "").trim()))?.name;
+}
+function pickMiddleEast(local, candidates) {
+  const me = candidates.filter((x) => ME_RE.test(`${x.code} ${x.name || ""}`));
+  if (me.length === 1) return me[0];
+  if (me.length > 1) return me.find((x) => /middle[\s_-]?east/i.test(`${x.code} ${x.name || ""}`)) || null;
+  // PUBG وCODM غالباً نسخة عالمية وحيدة. Free Fire لازم تكون ميدل ايست صريحة
+  return local !== "freefire" && candidates.length === 1 ? candidates[0] : null;
+}
+let autoLinking = false;
+async function autoLinkG2() {
+  const report = { games: {}, mapped: 0, skipped: [], notes: [] };
+  if (!G2BULK_API_KEY || autoLinking) return report;
+  autoLinking = true;
+  try {
+    const all = (await g2("/v1/games")).games || [];
+    const db0 = readDb();
+    const picks = {};
+    for (const local of Object.keys(LINKABLE)) {
+      let code = db0.g2.games?.[local] || (local === "freefire" ? db0.g2.game : "");
+      let found = code && all.find((x) => x.code === code && fitsGame(local, x));
+      if (!found) {
+        found = pickMiddleEast(local, all.filter((x) => fitsGame(local, x)));
+        if (!found) { report.notes.push(`${local}: ما لقيت لعبة ميدل ايست عند G2Bulk، اختارها يدوياً`); continue; }
+        const info = (await g2("/v1/games/fields", { body: { game: found.code } })).info;
+        if ((info?.fields || []).some((x) => /server|char/i.test(x))) { report.notes.push(`${found.name || found.code} تحتاج Server ID: تُركت يدوية`); continue; }
+      }
+      const catalogue = (await g2(`/v1/games/${encodeURIComponent(found.code)}/catalogue`)).catalogues || [];
+      picks[local] = { found, catalogue };
+      report.games[local] = found.code;
+    }
+    await commit((db) => {
+      for (const [local, { found, catalogue }] of Object.entries(picks)) {
+        db.g2.games = { ...(db.g2.games || {}), [local]: found.code };
+        db.g2.names = { ...(db.g2.names || {}), [local]: String(found.name || "").slice(0, 120) };
+        if (local === "freefire") db.g2.game = found.code;
+        for (const p of db.packages) {
+          if (p.type !== "id_topup" || localGame(p) !== local || db.g2.map[p.id]) continue;
+          const name = suggestCatalogue(p, catalogue);
+          if (!name) { report.skipped.push(`${p.name}: ما في باقة مطابقة`); continue; }
+          const cost = Number(catalogue.find((c) => c.name === name)?.amount);
+          if (cost > p.price) { report.skipped.push(`${p.name}: الكلفة $${cost.toFixed(2)} أعلى من سعر البيع $${Number(p.price).toFixed(2)}`); continue; }
+          db.g2.map[p.id] = name;
+          report.mapped++;
+        }
+      }
+    });
+  } catch (err) {
+    report.notes.push("تعذر الربط التلقائي: " + err.message);
+  } finally {
+    autoLinking = false;
+  }
+  return report;
+}
+
 function refund(db, order) {
   const user = db.users.find((u) => u.id === order.userId);
   if (!user) throw new HttpError(404, "المستخدم غير موجود");
@@ -834,8 +898,10 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
 }));
 
 app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
+  const hasPick = Object.keys(LINKABLE).some((l) => req.query[l] !== undefined);
+  const auto = G2BULK_API_KEY && !hasPick ? await autoLinkG2() : null;
   const db = readDb();
-  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: {}, catalogues: {}, error: null };
+  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: {}, catalogues: {}, error: null, auto };
   if (!out.configured) return res.json(out);
   try {
     out.balance = (await g2("/v1/getMe")).balance ?? null;
@@ -1116,6 +1182,7 @@ loadDb()
   }))
   .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
   .then(() => app.listen(PORT, () => console.log(`M.G Store v8 running on http://localhost:${PORT}`)))
+  .then(() => autoLinkG2().then((r) => console.log("ربط تلقائي G2Bulk:", JSON.stringify(r))).catch((e) => console.error(e.message)))
   .catch((err) => {
     console.error(err.message);
     process.exit(1);
