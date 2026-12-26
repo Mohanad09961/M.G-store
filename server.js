@@ -15,7 +15,7 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
-const PRICE_VERSION = 4; // باقات الشرق الأوسط
+const PRICE_VERSION = 6; // باقات الشرق الأوسط
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -127,21 +127,106 @@ function defaultDb() {
       { id: "fcm-520", name: "520 FC Points", diamonds: 0, price: 6.20, category: "games", game: "fcmobile", type: "manual" },
       { id: "fcm-1070", name: "1070 FC Points", diamonds: 0, price: 12.20, category: "games", game: "fcmobile", type: "manual" },
 
-      // Apps
+      // Apps (موسّع: تيليغرام، تيك توك، ديسكورد، سبوتيفاي، نتفليكس، يوتيوب، سناب، إكس، إنستا، كانفا، كاب كات)
+      { id: "tg-stars-50", name: "50 نجمة Telegram", diamonds: 0, price: 1.40, category: "apps", type: "manual" },
       { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.60, category: "apps", type: "manual" },
+      { id: "tg-stars-250", name: "250 نجمة Telegram", diamonds: 0, price: 6.30, category: "apps", type: "manual" },
       { id: "tg-stars-500", name: "500 نجمة Telegram", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
+      { id: "tg-stars-1000", name: "1000 نجمة Telegram", diamonds: 0, price: 23.80, category: "apps", type: "manual" },
       { id: "tg-premium-1m", name: "Telegram Premium (شهر)", diamonds: 0, price: 6.50, category: "apps", type: "manual" },
+      { id: "tg-premium-3m", name: "Telegram Premium (3 أشهر)", diamonds: 0, price: 17.50, category: "apps", type: "manual" },
+      { id: "tg-premium-12m", name: "Telegram Premium (سنة)", diamonds: 0, price: 42.00, category: "apps", type: "manual" },
 
-      // AI Tools (شامل Claude)
+      { id: "tt-coins-100", name: "100 عملة TikTok", diamonds: 0, price: 1.65, category: "apps", type: "manual" },
+      { id: "tt-coins-350", name: "350 عملة TikTok", diamonds: 0, price: 5.50, category: "apps", type: "manual" },
+      { id: "tt-coins-700", name: "700 عملة TikTok", diamonds: 0, price: 10.80, category: "apps", type: "manual" },
+      { id: "tt-coins-1400", name: "1400 عملة TikTok", diamonds: 0, price: 21.20, category: "apps", type: "manual" },
+      { id: "tt-coins-3500", name: "3500 عملة TikTok", diamonds: 0, price: 52.00, category: "apps", type: "manual" },
+
+      { id: "dc-nitro-basic-1m", name: "Discord Nitro Basic (شهر)", diamonds: 0, price: 3.90, category: "apps", type: "manual" },
+      { id: "dc-nitro-1m", name: "Discord Nitro (شهر)", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
+      { id: "dc-nitro-12m", name: "Discord Nitro (سنة)", diamonds: 0, price: 118.00, category: "apps", type: "manual" },
+
+      { id: "spot-1m", name: "Spotify Premium (شهر)", diamonds: 0, price: 4.50, category: "apps", type: "manual" },
+      { id: "spot-3m", name: "Spotify Premium (3 أشهر)", diamonds: 0, price: 12.50, category: "apps", type: "manual" },
+
+      { id: "yt-1m", name: "YouTube Premium (شهر)", diamonds: 0, price: 4.80, category: "apps", type: "manual" },
+      { id: "nf-1m", name: "Netflix UHD (شهر)", diamonds: 0, price: 8.50, category: "apps", type: "manual" },
+
+      { id: "snap-plus-1m", name: "Snapchat+ (شهر)", diamonds: 0, price: 5.20, category: "apps", type: "manual" },
+      { id: "x-prem-1m", name: "X Premium (شهر)", diamonds: 0, price: 10.50, category: "apps", type: "manual" },
+      { id: "ig-meta-1m", name: "Meta Verified (شهر)", diamonds: 0, price: 14.50, category: "apps", type: "manual" },
+      { id: "canva-pro-1m", name: "Canva Pro (شهر)", diamonds: 0, price: 4.90, category: "apps", type: "manual" },
+      { id: "capcut-pro-1m", name: "CapCut Pro (شهر)", diamonds: 0, price: 7.50, category: "apps", type: "manual" },
+      { id: "capcut-pro-12m", name: "CapCut Pro (سنة)", diamonds: 0, price: 68.00, category: "apps", type: "manual" },
+      { id: "zoom-pro-1m", name: "Zoom Pro (شهر)", diamonds: 0, price: 17.50, category: "apps", type: "manual" },
+      { id: "linkedin-prem-1m", name: "LinkedIn Premium Career (شهر)", diamonds: 0, price: 34.00, category: "apps", type: "manual" },
+      { id: "duolingo-super-1m", name: "Duolingo Super (شهر)", diamonds: 0, price: 8.50, category: "apps", type: "manual" },
+      { id: "twitch-sub-1m", name: "Twitch Subscription (شهر)", diamonds: 0, price: 6.20, category: "apps", type: "manual" },
+
+      // AI Tools (موسّع لأقصى حد: ChatGPT، Claude، Gemini، Perplexity، Midjourney، Cursor، GitHub Copilot، Runway، ElevenLabs، Grok، Notion AI، Poe)
+      { id: "ai-chatgpt-go", name: "ChatGPT Go (شهر)", diamonds: 0, price: 9.50, category: "ai", type: "manual" },
       { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 24.00, category: "ai", type: "manual" },
-      { id: "ai-claude-pro", name: "Claude Pro (شهر)", diamonds: 0, price: 24.50, category: "ai", type: "manual" },
-      { id: "ai-claude-max", name: "Claude Max (شهر)", diamonds: 0, price: 115.00, category: "ai", type: "manual" },
-      { id: "ai-gemini-pro", name: "Gemini Pro / AI Studio (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
+      { id: "ai-chatgpt-team", name: "ChatGPT Team (شهر)", diamonds: 0, price: 34.00, category: "ai", type: "manual" },
+      { id: "ai-chatgpt-pro", name: "ChatGPT Pro (شهر)", diamonds: 0, price: 225.00, category: "ai", type: "manual" },
 
-      // Gift Cards
+      { id: "ai-claude-pro", name: "Claude Pro (شهر)", diamonds: 0, price: 24.50, category: "ai", type: "manual" },
+      { id: "ai-claude-max-5x", name: "Claude Max 5x (شهر)", diamonds: 0, price: 115.00, category: "ai", type: "manual" },
+      { id: "ai-claude-max-20x", name: "Claude Max 20x (شهر)", diamonds: 0, price: 225.00, category: "ai", type: "manual" },
+
+      { id: "ai-gemini-pro", name: "Gemini Pro / AI Studio (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
+      { id: "ai-gemini-ultra", name: "Gemini Ultra (شهر)", diamonds: 0, price: 265.00, category: "ai", type: "manual" },
+
+      { id: "ai-perplexity-pro", name: "Perplexity Pro (شهر)", diamonds: 0, price: 23.50, category: "ai", type: "manual" },
+      { id: "ai-perplexity-1y", name: "Perplexity Pro (سنة)", diamonds: 0, price: 220.00, category: "ai", type: "manual" },
+
+      { id: "ai-midjourney-basic", name: "Midjourney Basic (شهر)", diamonds: 0, price: 12.50, category: "ai", type: "manual" },
+      { id: "ai-midjourney-std", name: "Midjourney Standard (شهر)", diamonds: 0, price: 34.00, category: "ai", type: "manual" },
+      { id: "ai-midjourney-pro", name: "Midjourney Pro (شهر)", diamonds: 0, price: 68.00, category: "ai", type: "manual" },
+
+      { id: "ai-cursor-pro", name: "Cursor Pro (شهر)", diamonds: 0, price: 23.50, category: "ai", type: "manual" },
+      { id: "ai-cursor-biz", name: "Cursor Business (شهر)", diamonds: 0, price: 46.00, category: "ai", type: "manual" },
+      { id: "ai-copilot-pro", name: "GitHub Copilot Pro (شهر)", diamonds: 0, price: 12.50, category: "ai", type: "manual" },
+
+      { id: "ai-runway-std", name: "Runway Standard (شهر)", diamonds: 0, price: 16.50, category: "ai", type: "manual" },
+      { id: "ai-runway-pro", name: "Runway Pro (شهر)", diamonds: 0, price: 39.00, category: "ai", type: "manual" },
+      { id: "ai-eleven-starter", name: "ElevenLabs Starter (شهر)", diamonds: 0, price: 6.90, category: "ai", type: "manual" },
+      { id: "ai-eleven-creator", name: "ElevenLabs Creator (شهر)", diamonds: 0, price: 25.00, category: "ai", type: "manual" },
+      { id: "ai-grok-super", name: "SuperGrok (شهر)", diamonds: 0, price: 34.00, category: "ai", type: "manual" },
+      { id: "ai-notion-ai", name: "Notion AI (شهر)", diamonds: 0, price: 12.50, category: "ai", type: "manual" },
+      { id: "ai-poe-sub", name: "Poe Subscription (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
+
+      // Gift Cards (موسّع لأقصى حد: Apple، Google Play، PlayStation، Xbox، Steam، Amazon، Netflix، Spotify)
+      { id: "card-apple-5", name: "بطاقة Apple iTunes $5", diamonds: 0, price: 6.10, category: "cards", type: "code_delivery" },
       { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
+      { id: "card-apple-25", name: "بطاقة Apple iTunes $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
+      { id: "card-apple-50", name: "بطاقة Apple iTunes $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
+      { id: "card-apple-100", name: "بطاقة Apple iTunes $100", diamonds: 0, price: 110.00, category: "cards", type: "code_delivery" },
+
+      { id: "card-google-5", name: "بطاقة Google Play $5", diamonds: 0, price: 6.10, category: "cards", type: "code_delivery" },
       { id: "card-google-10", name: "بطاقة Google Play $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
-      { id: "card-psn-10", name: "بطاقة PlayStation $10", diamonds: 0, price: 11.90, category: "cards", type: "code_delivery" }
+      { id: "card-google-25", name: "بطاقة Google Play $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
+      { id: "card-google-50", name: "بطاقة Google Play $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
+
+      { id: "card-psn-10", name: "بطاقة PlayStation $10", diamonds: 0, price: 11.90, category: "cards", type: "code_delivery" },
+      { id: "card-psn-25", name: "بطاقة PlayStation $25", diamonds: 0, price: 28.80, category: "cards", type: "code_delivery" },
+      { id: "card-psn-50", name: "بطاقة PlayStation $50", diamonds: 0, price: 56.50, category: "cards", type: "code_delivery" },
+      { id: "card-psn-100", name: "بطاقة PlayStation $100", diamonds: 0, price: 111.00, category: "cards", type: "code_delivery" },
+
+      { id: "card-xbox-10", name: "بطاقة Xbox $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
+      { id: "card-xbox-25", name: "بطاقة Xbox $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
+      { id: "card-xbox-50", name: "بطاقة Xbox $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
+
+      { id: "card-steam-5", name: "بطاقة Steam $5", diamonds: 0, price: 6.20, category: "cards", type: "code_delivery" },
+      { id: "card-steam-10", name: "بطاقة Steam $10", diamonds: 0, price: 11.90, category: "cards", type: "code_delivery" },
+      { id: "card-steam-20", name: "بطاقة Steam $20", diamonds: 0, price: 23.20, category: "cards", type: "code_delivery" },
+      { id: "card-steam-50", name: "بطاقة Steam $50", diamonds: 0, price: 56.50, category: "cards", type: "code_delivery" },
+
+      { id: "card-amazon-10", name: "بطاقة Amazon $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
+      { id: "card-amazon-25", name: "بطاقة Amazon $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
+      { id: "card-amazon-50", name: "بطاقة Amazon $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
+      { id: "card-netflix-25", name: "بطاقة Netflix $25", diamonds: 0, price: 28.90, category: "cards", type: "code_delivery" },
+      { id: "card-spotify-30", name: "بطاقة Spotify $30", diamonds: 0, price: 34.50, category: "cards", type: "code_delivery" }
     ],
     codes: {},
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
