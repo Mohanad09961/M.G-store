@@ -298,7 +298,7 @@ function normalize(data) {
     codes: data.codes && typeof data.codes === "object" ? data.codes : {},
     prices,
     priceVersion: PRICE_VERSION,
-    g2: { game: data.g2?.game || "", map: data.g2?.map || {} },
+    g2: { game: data.g2?.game || "", games: data.g2?.games || {}, names: data.g2?.names || {}, map: data.g2?.map || {} },
     rate: Number(data.rate) > 0 ? Number(data.rate) : base.rate,
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
@@ -458,10 +458,14 @@ async function g2(pathname, { body, headers } = {}) {
   return json;
 }
 
-// باقة G2Bulk لا ترتبط إلا بمنتج من نفس اللعبة
-function sameGame(pkg, code) {
-  const game = /^free_?fire/i.test(code) ? "freefire" : /^pubg/i.test(code) ? "pubg" : "";
-  return Boolean(game) && (pkg.game || (String(pkg.id).startsWith("ff-") ? "freefire" : "")) === game;
+// كل لعبة بالموقع ترتبط بلعبتها فقط عند G2Bulk. الألعاب التي تحتاج Server ID تبقى يدوية
+const LINKABLE = { freefire: /free[\s_-]?fire/i, pubg: /pubg/i, codm: /codm|call[\s_-]?of[\s_-]?duty/i };
+const localGame = (pkg) => pkg.game || (String(pkg.id).startsWith("ff-") ? "freefire" : "");
+const fitsGame = (local, x) => LINKABLE[local].test(x.code + " " + (x.name || ""));
+function gameCode(db, pkg) {
+  const local = localGame(pkg);
+  const code = db.g2.games?.[local] || (local === "freefire" ? db.g2.game : "");
+  return code && LINKABLE[local]?.test(code + " " + (db.g2.names?.[local] || "")) ? code : "";
 }
 
 function refund(db, order) {
@@ -682,10 +686,11 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
   if (!/^\d{5,20}$/.test(String(playerId || ""))) throw new HttpError(400, "Player ID غير صحيح");
   const pkg = db.packages.find((p) => p.id === packageId);
   // ID لعبة أخرى لا يُفحص على لعبة G2Bulk المختارة
-  if (!db.g2.game || (pkg && !sameGame(pkg, db.g2.game))) return res.json({ ok: true, name: null });
+  const code = gameCode(db, pkg || { game: "freefire" });
+  if (!code) return res.json({ ok: true, name: null });
   let result = null;
   try {
-    result = await g2("/v1/games/checkPlayerId", { body: { game: db.g2.game, user_id: String(playerId) } });
+    result = await g2("/v1/games/checkPlayerId", { body: { game: code, user_id: String(playerId) } });
   } catch (err) {
     if (err.code === 400) throw new HttpError(400, "Player ID غير موجود");
     console.error("G2Bulk check:", err.message);
@@ -734,7 +739,8 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       pulledCodes = db.codes[pkg.id].splice(0, qty);
     }
 
-    const catalogue = type === "id_topup" && G2BULK_API_KEY && db.g2.game && sameGame(pkg, db.g2.game) && db.g2.map[pkg.id];
+    const code = gameCode(db, pkg);
+    const catalogue = type === "id_topup" && G2BULK_API_KEY && code && db.g2.map[pkg.id];
     const created = Array.from({ length: qty }, (_, idx) => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
@@ -746,7 +752,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       quantity: 1,
       price: pkg.price,
       status: type === "code_delivery" ? "done" : (catalogue ? "sending" : "paid_from_wallet"),
-      g2: catalogue ? { game: db.g2.game, catalogue, key: crypto.randomUUID() } : null,
+      g2: catalogue ? { game: code, catalogue, key: crypto.randomUUID() } : null,
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
@@ -762,13 +768,18 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
 
 app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
   const db = readDb();
-  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: [], catalogues: [], error: null };
+  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: {}, catalogues: {}, error: null };
   if (!out.configured) return res.json(out);
   try {
     out.balance = (await g2("/v1/getMe")).balance ?? null;
-    out.games = ((await g2("/v1/games")).games || []).map((x) => ({ code: x.code, name: x.name }));
-    const game = String(req.query.game || db.g2.game);
-    if (game) out.catalogues = (await g2(`/v1/games/${encodeURIComponent(game)}/catalogue`)).catalogues || [];
+    const all = (await g2("/v1/games")).games || [];
+    for (const local of Object.keys(LINKABLE)) {
+      out.games[local] = all.filter((x) => fitsGame(local, x)).map((x) => ({ code: x.code, name: x.name }));
+      const code = req.query[local] !== undefined ? String(req.query[local]) : db.g2.games?.[local] || (local === "freefire" ? db.g2.game : "");
+      if (out.games[local].some((x) => x.code === code)) {
+        out.catalogues[local] = (await g2(`/v1/games/${encodeURIComponent(code)}/catalogue`)).catalogues || [];
+      }
+    }
   } catch (err) {
     out.error = err.message;
   }
@@ -808,7 +819,7 @@ app.get("/api/admin/overview", checkAdminPass, (req, res) => {
       stockCount: Array.isArray(db.codes?.[p.id]) ? db.codes[p.id].length : 0
     })),
     rate: db.rate || null,
-    auto: Boolean(G2BULK_API_KEY && db.g2.game)
+    auto: Boolean(G2BULK_API_KEY && (db.g2.game || Object.values(db.g2.games || {}).some(Boolean)))
   });
 });
 
@@ -872,6 +883,30 @@ app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
   const { rate, prices, g2: link } = req.body || {};
   const newRate = Number(rate);
   if (!(newRate >= 1 && newRate <= 1e9)) throw new HttpError(400, "سعر الصرف غير صحيح");
+  // تحقق من الألعاب المختارة قبل الحفظ
+  let linked = null;
+  if (link) {
+    linked = { game: "", games: {}, names: {} };
+    const chosen = Object.entries(link.games || {}).filter(([local, code]) => LINKABLE[local] && code);
+    if (chosen.length) {
+      let all;
+      try { all = (await g2("/v1/games")).games || []; }
+      catch (err) { throw new HttpError(502, "G2Bulk: " + err.message); }
+      for (const [local, code] of chosen) {
+        const found = all.find((x) => x.code === code && fitsGame(local, x));
+        if (!found) throw new HttpError(400, "لعبة G2Bulk لا تطابق: " + local);
+        let info;
+        try { info = (await g2("/v1/games/fields", { body: { game: found.code } })).info; }
+        catch (err) { throw new HttpError(502, "G2Bulk: " + err.message); }
+        if ((info?.fields || []).some((x) => /server|char/i.test(x))) {
+          throw new HttpError(400, `${found.name || found.code} تحتاج Server ID والموقع لا يطلبه: اتركها يدوية`);
+        }
+        linked.games[local] = found.code;
+        linked.names[local] = String(found.name || "").slice(0, 120);
+      }
+      linked.game = linked.games.freefire || "";
+    }
+  }
   await commit((db) => {
     for (const p of db.packages) {
       const price = Number(Number(prices?.[p.id]).toFixed(2));
@@ -880,10 +915,10 @@ app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
       db.prices[p.id] = price;
     }
     db.rate = newRate;
-    if (link) {
-      db.g2 = { game: String(link.game || "").slice(0, 80), map: {} };
+    if (linked) {
+      db.g2 = { ...linked, map: {} };
       for (const p of db.packages) {
-        if (link.map?.[p.id] && sameGame(p, db.g2.game)) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
+        if (link.map?.[p.id] && gameCode(db, p)) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
       }
     }
   });

@@ -35,7 +35,6 @@
       <h2>ربط G2Bulk (شحن تلقائي)</h2>
       <p class="muted" id="g2info"></p>
       <div id="g2box" hidden>
-        <label class="muted">اللعبة / المنطقة<select class="input" id="g2game"></select></label>
         <div id="g2map"></div>
       </div>
       <button class="btn">حفظ</button>
@@ -84,34 +83,47 @@ function fillSettings() {
   $("prices").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)}<input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${esc(Number(p.price))}" required></label>`).join("");
 }
 let g2Ready = false;
-async function loadG2(game) {
+const G2_LOCAL = { freefire: "Free Fire", pubg: "PUBG Mobile", codm: "Call of Duty Mobile" };
+const localGame = (p) => p.game || (String(p.id).startsWith("ff-") ? "freefire" : "");
+const chosenGames = () => Object.fromEntries([...document.querySelectorAll("[data-game]")].map((s) => [s.dataset.game, s.value]));
+function suggest(p, list) {
+  if (p.id === "ff-week" || p.id === "ff-month") {
+    const re = p.id === "ff-week" ? /^weekly membership$/i : /^monthly membership$/i;
+    return list.find((c) => re.test(c.name))?.name;
+  }
+  const amount = p.diamonds || String(p.name).match(/^\d+/)?.[0];
+  // الرقم لوحده أو مع وحدته فقط (ليس قسيمة أو WOW Coins)
+  return amount && list.find((c) => new RegExp(`^${amount}\\s*(UC|CP|Diamonds)?$`, "i").test(String(c.name).replace(/,/g, "").trim()))?.name;
+}
+async function loadG2(picked) {
   g2Ready = false;
-  const g = await api("/api/admin/g2bulk" + (game ? "?game=" + encodeURIComponent(game) : ""));
+  const g = await api("/api/admin/g2bulk" + (picked ? "?" + new URLSearchParams(picked) : ""));
   $("g2box").hidden = !g.configured || !!g.error;
   $("g2info").textContent = !g.configured ? "أضف G2BULK_API_KEY في Render لتفعيل الربط."
     : g.error ? "تعذر الاتصال بـ G2Bulk: " + g.error : "رصيدك عند G2Bulk: $" + Number(g.balance || 0).toFixed(2);
   if ($("g2box").hidden) return;
-  const current = game ?? g.saved.game;
-  // اقتراح الباقة المطابقة إذا لم تكن مربوطة (لا يعتمد إلا بعد الضغط على حفظ)
-  const gameOf = /^free_?fire/i.test(current) ? "freefire" : /^pubg/i.test(current) ? "pubg" : "";
-  const linkable = data.packages.filter((p) => (p.type || "id_topup") === "id_topup" && (p.game || (String(p.id).startsWith("ff-") ? "freefire" : "")) === gameOf);
-  const suggest = (p) => !/^free_?fire/i.test(current) ? "" : g.catalogues.find((c) => p.diamonds
-    ? String(c.name).replace(/,/g, "").match(/\d+/)?.[0] === String(p.diamonds)
-    : new RegExp(p.id === "ff-week" ? "weekly membership" : "monthly membership", "i").test(c.name))?.name;
-  const linked = (p) => (current === g.saved.game && g.saved.map[p.id]) || suggest(p);
-  $("g2game").innerHTML = '<option value="">بدون (شحن يدوي)</option>' + g.games.map((x) => `<option value="${esc(x.code)}" ${x.code === current ? "selected" : ""}>${esc(x.name)} (${esc(x.code)})</option>`).join("");
-  $("g2map").innerHTML = linkable.map((p) => `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-map="${esc(p.id)}"><option value="">يدوي</option>${g.catalogues.map((c) => `<option value="${esc(c.name)}" ${linked(p) === c.name ? "selected" : ""}>${esc(c.name)} — كلفتك $${Number(c.amount).toFixed(2)}</option>`).join("")}</select></label>`).join("");
+  $("g2map").innerHTML = Object.entries(G2_LOCAL).map(([local, title]) => {
+    const saved = g.saved.games?.[local] || (local === "freefire" ? g.saved.game : "");
+    const current = picked ? picked[local] : saved;
+    const list = g.catalogues[local] || [];
+    const products = data.packages.filter((p) => (p.type || "id_topup") === "id_topup" && localGame(p) === local);
+    const options = (g.games[local] || []).map((x) => `<option value="${esc(x.code)}" ${x.code === current ? "selected" : ""}>${esc(x.name)} (${esc(x.code)})</option>`).join("");
+    const rows = !list.length ? "" : products.map((p) => {
+      const linked = (current === saved && g.saved.map[p.id]) || suggest(p, list);
+      return `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-map="${esc(p.id)}" data-local="${local}"><option value="">يدوي</option>${list.map((c) => `<option value="${esc(c.name)}" ${linked === c.name ? "selected" : ""}>${esc(c.name)} — كلفتك $${Number(c.amount).toFixed(2)}</option>`).join("")}</select></label>`;
+    }).join("");
+    return `<h2>${title}</h2><select class="input" data-game="${local}"><option value="">بدون (شحن يدوي)</option>${options}</select>${rows}`;
+  }).join("");
   const warnLoss = () => document.querySelectorAll("[data-map]").forEach((s) => {
-    const cost = Number(g.catalogues.find((c) => c.name === s.value)?.amount);
+    const cost = Number(g.catalogues[s.dataset.local].find((c) => c.name === s.value)?.amount);
     const price = Number(document.querySelector(`#prices input[data-id="${s.dataset.map}"]`)?.value);
     const loss = s.value && cost >= price;
     s.style.borderColor = loss ? "#ef4444" : "";
-    s.title = loss ? "سعر البيع لا يغطي الكلفة" : "";
     let note = s.parentElement.querySelector(".loss");
     if (!note) { note = document.createElement("div"); note.className = "loss"; note.style.color = "#ef4444"; s.parentElement.appendChild(note); }
     note.textContent = loss ? `⚠️ خسارة أو بدون ربح: الكلفة $${cost.toFixed(2)} والبيع $${price.toFixed(2)}` : "";
   });
-  $("g2map").onchange = warnLoss;
+  $("g2map").onchange = (e) => e.target.dataset.game ? loadG2(chosenGames()).catch((err) => toast(err.message)) : warnLoss();
   $("prices").oninput = warnLoss;
   warnLoss();
   g2Ready = true;
@@ -158,7 +170,7 @@ $("settings").onsubmit = async (e) => {
   if (!Number.isFinite(rate) || rate <= 0 || Object.values(prices).some((price) => !Number.isFinite(price) || price <= 0)) return toast("تأكد من إدخال أسعار وأرقام صحيحة أكبر من صفر.");
   const button = $("settings").querySelector("button");
   if (button) button.disabled = true;
-  try { const g2 = g2Ready ? { game: $("g2game").value, map: Object.fromEntries([...document.querySelectorAll("[data-map]")].map((s) => [s.dataset.map, s.value])) } : undefined;
+  try { const g2 = g2Ready ? { games: chosenGames(), map: Object.fromEntries([...document.querySelectorAll("[data-map]")].map((s) => [s.dataset.map, s.value])) } : undefined;
     await api("/api/admin/settings", "POST", { rate, prices, g2 }); await load(); toast("تم الحفظ"); }
   catch (err) { toast(err.message); }
   finally { if (button) button.disabled = false; }
@@ -170,7 +182,6 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
   render();
 });
 $("search").oninput = render;
-$("g2game").onchange = () => loadG2($("g2game").value).catch((err) => toast(err.message));
 $("list").onclick = async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
