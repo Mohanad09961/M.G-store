@@ -47,17 +47,30 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
+function defaultCategories() {
+  return [
+    { id: "games", name: "قسم الألعاب", icon: "🎮" },
+    { id: "apps", name: "قسم شحن التطبيقات", icon: "📱" },
+    { id: "ai", name: "أدوات الذكاء الاصطناعي", icon: "🤖" },
+    { id: "cards", name: "بطاقات رقمية", icon: "🎁" },
+    { id: "telecom", name: "قسم البيانات والاتصالات", icon: "📶" },
+    { id: "banks", name: "البنوك الرقمية", icon: "💳" }
+  ];
+}
+
 function defaultDb() {
   return {
+    categories: defaultCategories(),
     packages: [
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98 },
-      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2 },
-      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99 },
-      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95 },
-      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7 },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05 },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9 }
+      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98, category: "games", type: "id_topup" },
+      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2, category: "games", type: "id_topup" },
+      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99, category: "games", type: "id_topup" },
+      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95, category: "games", type: "id_topup" },
+      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7, category: "games", type: "id_topup" },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", type: "id_topup" },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9, category: "games", type: "id_topup" }
     ],
+    codes: {},
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
     g2: { game: "", map: {} },
     users: [],
@@ -84,10 +97,18 @@ async function redis(command) {
 
 function normalize(data) {
   const base = defaultDb();
-  // أول تشغيل بعد التحديث: نتجاهل الأسعار القديمة مرة واحدة
   const prices = data.priceVersion === PRICE_VERSION ? data.prices || {} : {};
+  const savedPkgs = Array.isArray(data.packages) && data.packages.length ? data.packages : base.packages;
+  const packages = savedPkgs.map((p) => ({
+    ...p,
+    category: p.category || "games",
+    type: ["id_topup", "code_delivery", "manual"].includes(p.type) ? p.type : "id_topup",
+    price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : Number(p.price || 1)
+  }));
   return {
-    packages: base.packages.map((p) => ({ ...p, price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : p.price })),
+    categories: Array.isArray(data.categories) && data.categories.length ? data.categories : base.categories,
+    packages,
+    codes: data.codes && typeof data.codes === "object" ? data.codes : {},
     prices,
     priceVersion: PRICE_VERSION,
     g2: { game: data.g2?.game || "", map: data.g2?.map || {} },
@@ -163,7 +184,6 @@ function userFromToken(db, token) {
   return db.users.find((x) => x.id === u && x.createdAt === c) || null;
 }
 
-// الواجهة تخزن "id" وترسله مع كل طلب، لذلك نعطيها التوكن مكانه
 function session(user) {
   return { ...safeUser(user), id: createToken(user) };
 }
@@ -255,7 +275,6 @@ function refund(db, order) {
   order.status = "refunded";
 }
 
-// أي خطأ أو انقطاع = "بحاجة للمراجعة" (لا استرجاع تلقائي لأن الطلب ربما وصل)
 async function sendToG2Bulk(order) {
   let result;
   try {
@@ -313,7 +332,6 @@ app.get("/admin", (req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "admin.html"));
 });
 
-// إنشاء حساب جديد بالاسم وكلمة المرور
 app.post("/api/auth/register", limit(10), route(async (req, res) => {
   const { username, password, contact } = req.body || {};
   const cleanName = clean(username, 40);
@@ -340,7 +358,6 @@ app.post("/api/auth/register", limit(10), route(async (req, res) => {
   res.json({ ok: true, user: session(user) });
 }));
 
-// تسجيل دخول لحساب موجود فقط بالاسم وكلمة المرور
 app.post("/api/auth/login", limit(20), (req, res) => {
   const { username, password } = req.body || {};
   const cleanName = clean(username, 40);
@@ -361,7 +378,6 @@ app.post("/api/auth/login", limit(20), (req, res) => {
   res.json({ ok: true, user: session(user) });
 });
 
-// إكمال الدخول عبر غوغل
 app.post("/api/auth/google", limit(20), async (req, res) => {
   const { credential } = req.body || {};
   if (!GOOGLE_CLIENT_ID) {
@@ -400,7 +416,11 @@ app.get("/api/bootstrap", (req, res) => {
 
   const hasQr = fs.existsSync(path.join(PUBLIC_DIR, "shamcash-qr.png"));
   res.json({
-    packages: db.packages,
+    categories: db.categories,
+    packages: db.packages.map((p) => ({
+      ...p,
+      stockCount: Array.isArray(db.codes?.[p.id]) ? db.codes[p.id].length : 0
+    })),
     user: safeUser(user),
     payment: {
       method: "ShamCash",
@@ -469,18 +489,32 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
 }));
 
 app.post("/api/orders", limit(60), route(async (req, res) => {
-  const { userId, packageId, playerId, quantity, price } = req.body || {};
-  const cleanPlayerId = String(playerId || "").trim();
-  if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
+  const { userId, packageId, playerId, targetAccount, quantity, price } = req.body || {};
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
 
-  const { orders, balance } = await commit((db) => {
+  const { orders, balance, deliveredCodes } = await commit((db) => {
     const user = userFromToken(db, userId);
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
     const pkg = db.packages.find((p) => p.id === packageId);
     if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
-    // إذا غيّر الأدمن السعر والصفحة مفتوحة: لا نخصم قبل أن يرى الزبون السعر الجديد
     if (Number(price) !== pkg.price) throw new HttpError(409, "تغير السعر، راجع السعر الجديد وأكد مرة ثانية");
+
+    const type = pkg.type || "id_topup";
+    let cleanPlayerId = "";
+    let cleanTarget = "";
+
+    if (type === "id_topup") {
+      cleanPlayerId = String(playerId || "").trim();
+      if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
+    } else if (type === "manual") {
+      cleanTarget = clean(targetAccount, 120);
+      if (!cleanTarget) throw new HttpError(400, "يرجى إدخال البريد الإلكتروني أو الحساب المطلوب تفعيله");
+    } else if (type === "code_delivery") {
+      const stock = Array.isArray(db.codes?.[pkg.id]) ? db.codes[pkg.id] : [];
+      if (stock.length < qty) {
+        throw new HttpError(400, `المخزون غير كافٍ. المتوفر حالياً: ${stock.length}`);
+      }
+    }
 
     const current = Number(user.balance || 0);
     const total = Number((pkg.price * qty).toFixed(2));
@@ -489,25 +523,31 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     }
     user.balance = Number((current - total).toFixed(2));
 
-    const catalogue = G2BULK_API_KEY && db.g2.game && db.g2.map[pkg.id];
-    // كل قطعة طلب مستقل، لأن G2Bulk يشحن باقة واحدة في كل طلب
-    const created = Array.from({ length: qty }, () => ({
+    let pulledCodes = [];
+    if (type === "code_delivery") {
+      pulledCodes = db.codes[pkg.id].splice(0, qty);
+    }
+
+    const catalogue = type === "id_topup" && G2BULK_API_KEY && db.g2.game && db.g2.map[pkg.id];
+    const created = Array.from({ length: qty }, (_, idx) => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
       playerId: cleanPlayerId,
+      targetAccount: cleanTarget,
+      deliveredCode: type === "code_delivery" ? pulledCodes[idx] : null,
       packageId: pkg.id,
       packageName: pkg.name,
       quantity: 1,
       price: pkg.price,
-      status: catalogue ? "sending" : "paid_from_wallet",
+      status: type === "code_delivery" ? "done" : (catalogue ? "sending" : "paid_from_wallet"),
       g2: catalogue ? { game: db.g2.game, catalogue, key: crypto.randomUUID() } : null,
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
-    return { orders: created, balance: user.balance };
+    return { orders: created, balance: user.balance, deliveredCodes: pulledCodes };
   });
 
-  res.json({ ok: true, balance, order: orders[0] });
+  res.json({ ok: true, balance, order: orders[0], deliveredCodes });
 
   for (const order of orders.filter((o) => o.g2)) {
     await sendToG2Bulk(order).catch((err) => console.error(err));
@@ -529,7 +569,6 @@ app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
   res.json(out);
 }));
 
-// فحص ID على كل مناطق Free Fire — فحص فقط، لا يشتري ولا يخصم شيئاً
 app.post("/api/admin/check-id", checkAdminPass, route(async (req, res) => {
   const playerId = String(req.body?.playerId || "").trim();
   if (!/^\d{5,20}$/.test(playerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً");
@@ -557,11 +596,71 @@ app.get("/api/admin/overview", checkAdminPass, (req, res) => {
     users: db.users.map(safeUser),
     depositRequests: db.depositRequests,
     orders: db.orders,
-    packages: db.packages,
+    categories: db.categories,
+    packages: db.packages.map((p) => ({
+      ...p,
+      stockCount: Array.isArray(db.codes?.[p.id]) ? db.codes[p.id].length : 0
+    })),
     rate: db.rate || null,
     auto: Boolean(G2BULK_API_KEY && db.g2.game)
   });
 });
+
+// إضافة أو تحديث منتج/قسم/نوع تسليم
+app.post("/api/admin/catalog", checkAdminPass, route(async (req, res) => {
+  const { id, name, price, category, type, diamonds } = req.body || {};
+  const cleanName = clean(name, 80);
+  const numPrice = Number(Number(price).toFixed(2));
+  const allowedTypes = ["id_topup", "code_delivery", "manual"];
+  if (!cleanName) throw new HttpError(400, "اسم المنتج مطلوب");
+  if (!(numPrice > 0 && numPrice <= 10000)) throw new HttpError(400, "السعر غير صحيح");
+  if (!allowedTypes.includes(type)) throw new HttpError(400, "نوع التسليم غير صحيح");
+
+  const pkg = await commit((db) => {
+    const cleanCat = clean(category, 40) || "games";
+    const pkgId = clean(id, 60) || ("prd-" + Date.now());
+    let existing = db.packages.find((p) => p.id === pkgId);
+    if (existing) {
+      existing.name = cleanName;
+      existing.price = numPrice;
+      existing.category = cleanCat;
+      existing.type = type;
+      if (diamonds !== undefined) existing.diamonds = Number(diamonds) || 0;
+    } else {
+      existing = { id: pkgId, name: cleanName, diamonds: Number(diamonds) || 0, price: numPrice, category: cleanCat, type };
+      db.packages.push(existing);
+    }
+    db.prices[existing.id] = numPrice;
+    return existing;
+  });
+  res.json({ ok: true, product: pkg });
+}));
+
+// إضافة أكواد إلى مخزون منتج معيّن
+app.post("/api/admin/codes", checkAdminPass, route(async (req, res) => {
+  const { packageId, codesText } = req.body || {};
+  const lines = String(codesText || "")
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!packageId || !lines.length) throw new HttpError(400, "أدخل الأكواد (كود في كل سطر)");
+
+  const count = await commit((db) => {
+    const pkg = db.packages.find((p) => p.id === packageId);
+    if (!pkg) throw new HttpError(404, "المنتج غير موجود");
+    if (!db.codes) db.codes = {};
+    if (!Array.isArray(db.codes[packageId])) db.codes[packageId] = [];
+    const existingSet = new Set(db.codes[packageId]);
+    for (const code of lines) {
+      if (!existingSet.has(code)) {
+        db.codes[packageId].push(code);
+        existingSet.add(code);
+      }
+    }
+    return db.codes[packageId].length;
+  });
+  res.json({ ok: true, stockCount: count });
+}));
 
 app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
   const { rate, prices, g2: link } = req.body || {};
@@ -610,7 +709,6 @@ app.delete("/api/admin/users/:id", checkAdminPass, route(async (req, res) => {
     if (db.orders.some((o) => o.userId === user.id && !["done", "refunded"].includes(o.status))) {
       throw new HttpError(400, "لديه طلبات مفتوحة: أنهها أو استرجعها أولاً");
     }
-    // نحتفظ بالسجل، لكن نفصله عن الاسم حتى لا يرثه حساب جديد بنفس الاسم
     const ghost = `deleted:${user.id}:${Date.now()}`;
     for (const d of db.depositRequests.filter((x) => x.userId === user.id)) {
       d.userId = ghost;
@@ -680,7 +778,7 @@ loadDb()
     for (const o of db.orders) if (o.status === "sending") { o.status = "review"; o.note = "توقف السيرفر أثناء الإرسال"; }
   }))
   .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
-  .then(() => app.listen(PORT, () => console.log(`M.G Store v5 running on http://localhost:${PORT}`)))
+  .then(() => app.listen(PORT, () => console.log(`M.G Store v6 running on http://localhost:${PORT}`)))
   .catch((err) => {
     console.error(err.message);
     process.exit(1);
