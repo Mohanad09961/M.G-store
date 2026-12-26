@@ -15,11 +15,11 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
-const PRICE_VERSION = 7; // أسعار الشرق الأوسط حسب كلفة G2Bulk (كانون الأول 2026)
+const PRICE_VERSION = 8; // أسعار الشرق الأوسط حسب كلفة G2Bulk (كانون الأول 2026)
 // باقات قديمة من db.json السابق (مو من باقات الشرق الأوسط) بتنشال عند الترقية
 const OBSOLETE_IDS = ["ff-341", "ff-572", "ff-1166", "ff-weekly"];
 // الأسعار يلي بتتحدث مرة وحدة على قاعدة البيانات الموجودة
-const REPRICED_IDS = ["ff-110", "ff-231", "ff-583", "ff-1188", "ff-2420", "ff-week", "ff-month", "pubg-60", "pubg-325", "pubg-660", "pubg-1800"];
+const REPRICED_IDS = ["ff-110", "ff-231", "ff-583", "ff-1188", "ff-2420", "ff-week", "ff-month", "pubg-60", "pubg-325", "pubg-660", "pubg-1800", "card-apple-5", "card-apple-10", "card-apple-25", "card-apple-50", "card-apple-100", "dc-nitro-basic-1m"];
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -150,7 +150,7 @@ function defaultDb() {
       { id: "tt-coins-1400", name: "1400 عملة TikTok", diamonds: 0, price: 21.20, category: "apps", type: "manual" },
       { id: "tt-coins-3500", name: "3500 عملة TikTok", diamonds: 0, price: 52.00, category: "apps", type: "manual" },
 
-      { id: "dc-nitro-basic-1m", name: "Discord Nitro Basic (شهر)", diamonds: 0, price: 3.90, category: "apps", type: "manual" },
+      { id: "dc-nitro-basic-1m", name: "Discord Nitro Basic (شهر)", diamonds: 0, price: 4.70, category: "apps", type: "manual" },
       { id: "dc-nitro-1m", name: "Discord Nitro (شهر)", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
       { id: "dc-nitro-12m", name: "Discord Nitro (سنة)", diamonds: 0, price: 118.00, category: "apps", type: "manual" },
 
@@ -204,11 +204,11 @@ function defaultDb() {
       { id: "ai-poe-sub", name: "Poe Subscription (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
 
       // Gift Cards (موسّع لأقصى حد: Apple، Google Play، PlayStation، Xbox، Steam، Amazon، Netflix، Spotify)
-      { id: "card-apple-5", name: "بطاقة Apple iTunes $5", diamonds: 0, price: 6.10, category: "cards", type: "code_delivery" },
-      { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
-      { id: "card-apple-25", name: "بطاقة Apple iTunes $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
-      { id: "card-apple-50", name: "بطاقة Apple iTunes $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
-      { id: "card-apple-100", name: "بطاقة Apple iTunes $100", diamonds: 0, price: 110.00, category: "cards", type: "code_delivery" },
+      { id: "card-apple-5", name: "بطاقة Apple iTunes $5", diamonds: 0, price: 6.90, category: "cards", type: "code_delivery" },
+      { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 13.50, category: "cards", type: "code_delivery" },
+      { id: "card-apple-25", name: "بطاقة Apple iTunes $25", diamonds: 0, price: 33.90, category: "cards", type: "code_delivery" },
+      { id: "card-apple-50", name: "بطاقة Apple iTunes $50", diamonds: 0, price: 59.90, category: "cards", type: "code_delivery" },
+      { id: "card-apple-100", name: "بطاقة Apple iTunes $100", diamonds: 0, price: 115.00, category: "cards", type: "code_delivery" },
 
       { id: "card-google-5", name: "بطاقة Google Play $5", diamonds: 0, price: 6.10, category: "cards", type: "code_delivery" },
       { id: "card-google-10", name: "بطاقة Google Play $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
@@ -979,7 +979,7 @@ loadDb()
     for (const o of db.orders) if (o.status === "sending") { o.status = "review"; o.note = "توقف السيرفر أثناء الإرسال"; }
   }))
   .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
-  .then(() => app.listen(PORT, () => console.log(`M.G Store v7 running on http://localhost:${PORT}`)))
+  .then(() => app.listen(PORT, () => console.log(`M.G Store v8 running on http://localhost:${PORT}`)))
   .catch((err) => {
     console.error(err.message);
     process.exit(1);
