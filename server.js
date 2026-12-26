@@ -15,7 +15,7 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
-const PRICE_VERSION = 3; // باقات الشرق الأوسط
+const PRICE_VERSION = 4; // باقات الشرق الأوسط
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -60,7 +60,7 @@ function defaultDb() {
   return {
     categories: defaultCategories(),
     packages: [
-      // Free Fire (تسعير تجزئة واقعي مع هامش ربح)
+      // 1. Free Fire
       { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 1.25, category: "games", game: "freefire", type: "id_topup" },
       { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2.55, category: "games", game: "freefire", type: "id_topup" },
       { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 6.10, category: "games", game: "freefire", type: "id_topup" },
@@ -69,42 +69,73 @@ function defaultDb() {
       { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.60, category: "games", game: "freefire", type: "id_topup" },
       { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 11.90, category: "games", game: "freefire", type: "id_topup" },
 
-      // PUBG Mobile
+      // 2. PUBG Mobile
       { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 1.25, category: "games", game: "pubg", type: "id_topup" },
       { id: "pubg-180", name: "180 UC PUBG Mobile", diamonds: 0, price: 3.65, category: "games", game: "pubg", type: "id_topup" },
       { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 6.20, category: "games", game: "pubg", type: "id_topup" },
       { id: "pubg-660", name: "660 UC PUBG Mobile", diamonds: 0, price: 12.20, category: "games", game: "pubg", type: "id_topup" },
       { id: "pubg-1800", name: "1800 UC PUBG Mobile", diamonds: 0, price: 30.50, category: "games", game: "pubg", type: "id_topup" },
 
-      // Mobile Legends
+      // 3. Mobile Legends
       { id: "mlbb-86", name: "86 Diamonds MLBB", diamonds: 0, price: 1.85, category: "games", game: "mlbb", type: "id_topup" },
       { id: "mlbb-172", name: "172 Diamonds MLBB", diamonds: 0, price: 3.65, category: "games", game: "mlbb", type: "id_topup" },
       { id: "mlbb-257", name: "257 Diamonds MLBB", diamonds: 0, price: 5.35, category: "games", game: "mlbb", type: "id_topup" },
       { id: "mlbb-706", name: "706 Diamonds MLBB", diamonds: 0, price: 14.20, category: "games", game: "mlbb", type: "id_topup" },
 
-      // COD Mobile
+      // 4. COD Mobile
       { id: "codm-80", name: "80 CP COD Mobile", diamonds: 0, price: 1.45, category: "games", game: "codm", type: "id_topup" },
       { id: "codm-420", name: "420 CP COD Mobile", diamonds: 0, price: 6.40, category: "games", game: "codm", type: "id_topup" },
       { id: "codm-880", name: "880 CP COD Mobile", diamonds: 0, price: 12.60, category: "games", game: "codm", type: "id_topup" },
       { id: "codm-2400", name: "2400 CP COD Mobile", diamonds: 0, price: 31.00, category: "games", game: "codm", type: "id_topup" },
 
-      // Roblox
+      // 5. Roblox
       { id: "rbx-400", name: "400 Robux", diamonds: 0, price: 6.20, category: "games", game: "roblox", type: "code_delivery" },
       { id: "rbx-800", name: "800 Robux", diamonds: 0, price: 11.90, category: "games", game: "roblox", type: "code_delivery" },
       { id: "rbx-1700", name: "1700 Robux", diamonds: 0, price: 23.50, category: "games", game: "roblox", type: "code_delivery" },
 
-      // eFootball
+      // 6. eFootball
       { id: "ef-130", name: "130 Coins eFootball", diamonds: 0, price: 1.60, category: "games", game: "efootball", type: "manual" },
       { id: "ef-550", name: "550 Coins eFootball", diamonds: 0, price: 6.30, category: "games", game: "efootball", type: "manual" },
       { id: "ef-1040", name: "1040 Coins eFootball", diamonds: 0, price: 11.60, category: "games", game: "efootball", type: "manual" },
+
+      // 7. Genshin Impact
+      { id: "gi-60", name: "60 Genesis Crystals", diamonds: 0, price: 1.35, category: "games", game: "genshin", type: "id_topup" },
+      { id: "gi-330", name: "330 Genesis Crystals", diamonds: 0, price: 6.20, category: "games", game: "genshin", type: "id_topup" },
+      { id: "gi-1090", name: "1090 Genesis Crystals", diamonds: 0, price: 18.20, category: "games", game: "genshin", type: "id_topup" },
+
+      // 8. Valorant
+      { id: "val-475", name: "475 VP Valorant", diamonds: 0, price: 6.10, category: "games", game: "valorant", type: "code_delivery" },
+      { id: "val-1000", name: "1000 VP Valorant", diamonds: 0, price: 12.20, category: "games", game: "valorant", type: "code_delivery" },
+      { id: "val-2050", name: "2050 VP Valorant", diamonds: 0, price: 24.10, category: "games", game: "valorant", type: "code_delivery" },
+
+      // 9. Fortnite
+      { id: "fn-1000", name: "1000 V-Bucks Fortnite", diamonds: 0, price: 10.50, category: "games", game: "fortnite", type: "code_delivery" },
+      { id: "fn-2800", name: "2800 V-Bucks Fortnite", diamonds: 0, price: 26.50, category: "games", game: "fortnite", type: "code_delivery" },
+
+      // 10. Brawl Stars
+      { id: "bs-30", name: "30 Gems Brawl Stars", diamonds: 0, price: 2.60, category: "games", game: "brawlstars", type: "manual" },
+      { id: "bs-80", name: "80 Gems Brawl Stars", diamonds: 0, price: 6.20, category: "games", game: "brawlstars", type: "manual" },
+      { id: "bs-170", name: "170 Gems Brawl Stars", diamonds: 0, price: 12.20, category: "games", game: "brawlstars", type: "manual" },
+
+      // 11. Clash of Clans
+      { id: "coc-80", name: "80 Gems Clash of Clans", diamonds: 0, price: 1.45, category: "games", game: "coc", type: "manual" },
+      { id: "coc-500", name: "500 Gems Clash of Clans", diamonds: 0, price: 6.10, category: "games", game: "coc", type: "manual" },
+      { id: "coc-1200", name: "1200 Gems Clash of Clans", diamonds: 0, price: 12.20, category: "games", game: "coc", type: "manual" },
+
+      // 12. FC Mobile
+      { id: "fcm-100", name: "100 FC Points", diamonds: 0, price: 1.45, category: "games", game: "fcmobile", type: "manual" },
+      { id: "fcm-520", name: "520 FC Points", diamonds: 0, price: 6.20, category: "games", game: "fcmobile", type: "manual" },
+      { id: "fcm-1070", name: "1070 FC Points", diamonds: 0, price: 12.20, category: "games", game: "fcmobile", type: "manual" },
 
       // Apps
       { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.60, category: "apps", type: "manual" },
       { id: "tg-stars-500", name: "500 نجمة Telegram", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
       { id: "tg-premium-1m", name: "Telegram Premium (شهر)", diamonds: 0, price: 6.50, category: "apps", type: "manual" },
 
-      // AI Tools
+      // AI Tools (شامل Claude)
       { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 24.00, category: "ai", type: "manual" },
+      { id: "ai-claude-pro", name: "Claude Pro (شهر)", diamonds: 0, price: 24.50, category: "ai", type: "manual" },
+      { id: "ai-claude-max", name: "Claude Max (شهر)", diamonds: 0, price: 115.00, category: "ai", type: "manual" },
       { id: "ai-gemini-pro", name: "Gemini Pro / AI Studio (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
 
       // Gift Cards
