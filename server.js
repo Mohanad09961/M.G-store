@@ -15,7 +15,7 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
-const PRICE_VERSION = 2; // باقات الشرق الأوسط
+const PRICE_VERSION = 3; // باقات الشرق الأوسط
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -52,9 +52,7 @@ function defaultCategories() {
     { id: "games", name: "قسم الألعاب", icon: "🎮", tag: "GAMES" },
     { id: "apps", name: "قسم شحن التطبيقات", icon: "📱", tag: "APPS" },
     { id: "ai", name: "أدوات الذكاء الاصطناعي", icon: "🤖", tag: "AI TOOLS" },
-    { id: "cards", name: "بطاقات رقمية", icon: "🎁", tag: "GIFT CARDS" },
-    { id: "telecom", name: "البيانات والاتصالات", icon: "📶", tag: "CREDITS" },
-    { id: "banks", name: "البنوك الرقمية", icon: "💳", tag: "BANKS" }
+    { id: "cards", name: "بطاقات رقمية", icon: "🎁", tag: "GIFT CARDS" }
   ];
 }
 
@@ -62,24 +60,57 @@ function defaultDb() {
   return {
     categories: defaultCategories(),
     packages: [
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 0.98, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9, category: "games", game: "freefire", type: "id_topup" },
-      { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 1.1, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 5.2, category: "games", game: "pubg", type: "id_topup" },
-      { id: "mlbb-86", name: "86 Diamonds MLBB", diamonds: 0, price: 1.5, category: "games", game: "mlbb", type: "id_topup" },
-      { id: "codm-80", name: "80 CP COD Mobile", diamonds: 0, price: 1.2, category: "games", game: "codm", type: "id_topup" },
-      { id: "rbx-400", name: "400 Robux", diamonds: 0, price: 5.5, category: "games", game: "roblox", type: "code_delivery" },
-      { id: "ef-130", name: "130 Coins eFootball", diamonds: 0, price: 1.3, category: "games", game: "efootball", type: "manual" },
-      { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.2, category: "apps", type: "manual" },
-      { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 20, category: "ai", type: "manual" },
-      { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 10.5, category: "cards", type: "code_delivery" },
-      { id: "net-syr-pack", name: "باقة إنترنت / رصيد", diamonds: 0, price: 1.5, category: "telecom", type: "manual" },
-      { id: "bank-usdt-topup", name: "شحن محفظة رقمية", diamonds: 0, price: 5, category: "banks", type: "manual" }
+      // Free Fire (تسعير تجزئة واقعي مع هامش ربح)
+      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 1.25, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 2.55, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 6.10, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 12.10, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 23.90, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.60, category: "games", game: "freefire", type: "id_topup" },
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 11.90, category: "games", game: "freefire", type: "id_topup" },
+
+      // PUBG Mobile
+      { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 1.25, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-180", name: "180 UC PUBG Mobile", diamonds: 0, price: 3.65, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 6.20, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-660", name: "660 UC PUBG Mobile", diamonds: 0, price: 12.20, category: "games", game: "pubg", type: "id_topup" },
+      { id: "pubg-1800", name: "1800 UC PUBG Mobile", diamonds: 0, price: 30.50, category: "games", game: "pubg", type: "id_topup" },
+
+      // Mobile Legends
+      { id: "mlbb-86", name: "86 Diamonds MLBB", diamonds: 0, price: 1.85, category: "games", game: "mlbb", type: "id_topup" },
+      { id: "mlbb-172", name: "172 Diamonds MLBB", diamonds: 0, price: 3.65, category: "games", game: "mlbb", type: "id_topup" },
+      { id: "mlbb-257", name: "257 Diamonds MLBB", diamonds: 0, price: 5.35, category: "games", game: "mlbb", type: "id_topup" },
+      { id: "mlbb-706", name: "706 Diamonds MLBB", diamonds: 0, price: 14.20, category: "games", game: "mlbb", type: "id_topup" },
+
+      // COD Mobile
+      { id: "codm-80", name: "80 CP COD Mobile", diamonds: 0, price: 1.45, category: "games", game: "codm", type: "id_topup" },
+      { id: "codm-420", name: "420 CP COD Mobile", diamonds: 0, price: 6.40, category: "games", game: "codm", type: "id_topup" },
+      { id: "codm-880", name: "880 CP COD Mobile", diamonds: 0, price: 12.60, category: "games", game: "codm", type: "id_topup" },
+      { id: "codm-2400", name: "2400 CP COD Mobile", diamonds: 0, price: 31.00, category: "games", game: "codm", type: "id_topup" },
+
+      // Roblox
+      { id: "rbx-400", name: "400 Robux", diamonds: 0, price: 6.20, category: "games", game: "roblox", type: "code_delivery" },
+      { id: "rbx-800", name: "800 Robux", diamonds: 0, price: 11.90, category: "games", game: "roblox", type: "code_delivery" },
+      { id: "rbx-1700", name: "1700 Robux", diamonds: 0, price: 23.50, category: "games", game: "roblox", type: "code_delivery" },
+
+      // eFootball
+      { id: "ef-130", name: "130 Coins eFootball", diamonds: 0, price: 1.60, category: "games", game: "efootball", type: "manual" },
+      { id: "ef-550", name: "550 Coins eFootball", diamonds: 0, price: 6.30, category: "games", game: "efootball", type: "manual" },
+      { id: "ef-1040", name: "1040 Coins eFootball", diamonds: 0, price: 11.60, category: "games", game: "efootball", type: "manual" },
+
+      // Apps
+      { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.60, category: "apps", type: "manual" },
+      { id: "tg-stars-500", name: "500 نجمة Telegram", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
+      { id: "tg-premium-1m", name: "Telegram Premium (شهر)", diamonds: 0, price: 6.50, category: "apps", type: "manual" },
+
+      // AI Tools
+      { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 24.00, category: "ai", type: "manual" },
+      { id: "ai-gemini-pro", name: "Gemini Pro / AI Studio (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
+
+      // Gift Cards
+      { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
+      { id: "card-google-10", name: "بطاقة Google Play $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
+      { id: "card-psn-10", name: "بطاقة PlayStation $10", diamonds: 0, price: 11.90, category: "cards", type: "code_delivery" }
     ],
     codes: {},
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
@@ -109,7 +140,10 @@ async function redis(command) {
 function normalize(data) {
   const base = defaultDb();
   const prices = data.priceVersion === PRICE_VERSION ? data.prices || {} : {};
-  const savedPkgs = Array.isArray(data.packages) && data.packages.length ? data.packages : base.packages;
+  const allowedCats = new Set(base.categories.map((c) => c.id));
+  const savedPkgs = Array.isArray(data.packages)
+    ? data.packages.filter((p) => allowedCats.has(p.category || "games"))
+    : [];
   const existingIds = new Set(savedPkgs.map((p) => p.id));
   const mergedPkgs = [...savedPkgs, ...base.packages.filter((p) => !existingIds.has(p.id))];
   const packages = mergedPkgs.map((p) => ({
@@ -119,7 +153,11 @@ function normalize(data) {
     price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : Number(p.price || 1)
   }));
   return {
-    categories: Array.isArray(data.categories) && data.categories.length ? data.categories : base.categories,
+    categories: (() => {
+      const allowed = new Set(base.categories.map((c) => c.id));
+      const list = Array.isArray(data.categories) ? data.categories.filter((c) => allowed.has(c.id)) : [];
+      return list.length === base.categories.length ? list : base.categories;
+    })(),
     packages,
     codes: data.codes && typeof data.codes === "object" ? data.codes : {},
     prices,
