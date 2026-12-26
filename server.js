@@ -68,7 +68,12 @@ function defaultDb() {
       { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.95, category: "games", type: "id_topup" },
       { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.7, category: "games", type: "id_topup" },
       { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", type: "id_topup" },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9, category: "games", type: "id_topup" }
+      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.9, category: "games", type: "id_topup" },
+      { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.2, category: "apps", type: "manual" },
+      { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 20, category: "ai", type: "manual" },
+      { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 10.5, category: "cards", type: "code_delivery" },
+      { id: "net-syr-pack", name: "باقة إنترنت / رصيد", diamonds: 0, price: 1.5, category: "telecom", type: "manual" },
+      { id: "bank-usdt-topup", name: "شحن محفظة رقمية", diamonds: 0, price: 5, category: "banks", type: "manual" }
     ],
     codes: {},
     rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
@@ -99,7 +104,9 @@ function normalize(data) {
   const base = defaultDb();
   const prices = data.priceVersion === PRICE_VERSION ? data.prices || {} : {};
   const savedPkgs = Array.isArray(data.packages) && data.packages.length ? data.packages : base.packages;
-  const packages = savedPkgs.map((p) => ({
+  const existingIds = new Set(savedPkgs.map((p) => p.id));
+  const mergedPkgs = [...savedPkgs, ...base.packages.filter((p) => !existingIds.has(p.id))];
+  const packages = mergedPkgs.map((p) => ({
     ...p,
     category: p.category || "games",
     type: ["id_topup", "code_delivery", "manual"].includes(p.type) ? p.type : "id_topup",
