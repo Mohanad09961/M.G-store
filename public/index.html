@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M.G Store 🏴🏴 — متجر رقمي</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=9">
+<link rel="stylesheet" href="/style.css?v=10">
 <style>
 .pkg small{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .bar .muted{white-space:pre-line;line-height:1.45}
@@ -155,36 +155,25 @@ const GAMES_META = [
 const syp = (usd) => state?.payment?.rate ? Math.ceil(usd * state.payment.rate - 1e-6).toLocaleString("en-US") + " ل.س" : "";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
-// صورة مدمجة تلقائية (SVG Data URI) بدون تحميل أي ملفات خارجية، مع دعم image اختياري
-function autoArt(emoji, label, accent = "#22c55e") {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
-    <defs>
-      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${accent}" stop-opacity="0.34"/>
-        <stop offset="100%" stop-color="#070a08" stop-opacity="0.98"/>
-      </linearGradient>
-    </defs>
-    <rect width="320" height="200" fill="#090d0b"/>
-    <rect width="320" height="200" fill="url(#g)"/>
-    <circle cx="265" cy="36" r="64" fill="${accent}" fill-opacity="0.12"/>
-    <text x="160" y="108" text-anchor="middle" font-size="64">${emoji}</text>
-    <text x="160" y="176" text-anchor="middle" fill="#e2e8f0" font-family="Cairo,sans-serif" font-size="20" font-weight="800">${label}</text>
-  </svg>`;
-  return "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg);
+// الصور من /img — ولو حطيت صورتك بـ /img/custom/<الاسم>.jpg بتظهر بدالها
+const CUSTOM = new Set();
+function mediaHtml(src, art, label) {
+  const fallback = `/img/${art}.svg`;
+  return `<img src="${esc(src || (CUSTOM.has(art) ? `/img/custom/${art}.jpg` : fallback))}" data-fallback="${fallback}" alt="${esc(label || "")}" loading="lazy">`;
 }
-
-function mediaHtml(src, emoji, label, accent) {
-  const fallback = autoArt(emoji || "💎", label || "M.G", accent || "#22c55e");
-  const realSrc = src ? esc(src) : fallback;
-  return `<img src="${realSrc}" alt="${esc(label || "")}" loading="lazy" onerror="this.onerror=null;this.src='${fallback}'">`;
-}
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img.tagName === "IMG" && img.dataset.fallback) { img.src = img.dataset.fallback; delete img.dataset.fallback; }
+}, true);
 
 function toast(msg) {
   $("toast").textContent = msg; $("toast").hidden = false;
   clearTimeout(window.t); window.t = setTimeout(() => $("toast").hidden = true, 3500);
 }
 async function api(url, body) {
-  const res = await fetch(url, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(url, body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { headers: { Authorization: "Bearer " + localStorage.getItem(KEY) } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.error || "حدث خطأ"); e.status = res.status; throw e; }
   return data;
@@ -208,11 +197,9 @@ function renderCategories() {
   const cats = state.categories || [];
   $("categories").innerHTML = cats.map((c) => {
     const count = (state.packages || []).filter((p) => (p.category || "games") === c.id).length;
-    const tag = c.tag || c.id.toUpperCase();
     return `<button type="button" class="cat-card" data-cat="${esc(c.id)}">
       <div class="cat-ico">
-        ${mediaHtml(c.image, c.icon, tag, "#22c55e")}
-        <span class="cat-badge">${esc(tag)}</span>
+        ${mediaHtml(c.image, c.id, c.name)}
       </div>
       <div class="cat-title">${esc(c.name)}</div>
       <div class="cat-sub">${count} باقة</div>
@@ -225,7 +212,7 @@ function openGamesPage() {
   $("gamesList").innerHTML = GAMES_META.map((g) => {
     const count = (state.packages || []).filter((p) => p.category === "games" && (p.game || "freefire") === g.id).length;
     return `<button type="button" class="game-card" data-game="${esc(g.id)}">
-      <div class="game-ico">${mediaHtml("", g.icon, g.name, g.color)}</div>
+      <div class="game-ico">${mediaHtml("", g.id, g.name)}</div>
       <div class="game-name">${esc(g.name)}</div>
       <div class="cat-sub">${count} باقة</div>
     </button>`;
@@ -243,11 +230,11 @@ function openCatalogPage(title, filterFn) {
     selected = items[0].id;
     $("packages").innerHTML = items.map((p) => {
       const typeBadge = p.type === "code_delivery"
-        ? `كود فوري (${Number(p.stockCount || 0)} متوفر)`
+        ? (Number(p.stockCount) > 0 ? `كود فوري (${Number(p.stockCount)} متوفر)` : "غير متوفر حالياً")
         : p.type === "manual" ? "تسليم يدوي" : "شحن مباشر ID";
-      const ico = p.diamonds ? "💎" : (p.type === "code_delivery" ? "🎟️" : "⚡");
+      const art = p.category === "games" ? p.game || "freefire" : p.category;
       return `<button type="button" class="pkg ${p.type === "manual" ? "wide" : ""}" data-id="${esc(p.id)}">
-        <div class="pkg-thumb">${mediaHtml(p.image, ico, p.diamonds ? p.diamonds + "💎" : "PKG", "#22c55e")}</div>
+        <div class="pkg-thumb">${mediaHtml(p.image, art, p.name)}</div>
         <div>${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)} · ${typeBadge}</small></div>
       </button>`;
     }).join("");
@@ -258,7 +245,7 @@ function openCatalogPage(title, filterFn) {
 }
 
 async function load() {
-  try { state = await api("/api/bootstrap?userId=" + encodeURIComponent(localStorage.getItem(KEY))); }
+  try { state = await api("/api/bootstrap"); }
   catch (e) { if (e.status === 401) return logout(); return toast("تعذر الاتصال، حدّث الصفحة"); }
   $("auth").hidden = true; $("app").hidden = false;
   $("balance").textContent = Number(state.user.balance).toFixed(2);
@@ -267,6 +254,7 @@ async function load() {
   $("rate").textContent = state.payment.rate ? `سعر الصرف: 1$ = ${state.payment.rate} ليرة` : "الإيداع متوقف مؤقتاً";
   $("deposit").disabled = !state.payment.rate;
 
+  CUSTOM.clear(); (state.customImages || []).forEach((n) => CUSTOM.add(n));
   renderCategories();
 
   const orderStatus = { done: "تم التسليم", refunded: "مسترجع", processing: "قيد التنفيذ", review: "قيد المراجعة", paid_from_wallet: "بانتظار التفعيل" };

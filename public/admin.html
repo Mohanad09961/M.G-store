@@ -188,6 +188,10 @@ $("list").onclick = async (e) => {
     url = `/api/admin/users/${encodeURIComponent(id)}`;
     method = "DELETE";
   } else if (!url || !confirm("متأكد: " + b.textContent + "؟")) return;
+  else if (url.endsWith("/refund") && data.orders.find((o) => url.includes(encodeURIComponent(o.id)))?.status === "processing") {
+    if (!confirm("⚠️ الطلب لسا قيد الشحن عند G2Bulk. إذا وصلت الجواهر بعد الاسترجاع بتخسر المبلغ مرتين. تأكدت إنو ما رح يوصل؟")) return;
+    payload = { force: true };
+  }
   b.disabled = true;
   try { await api(url, method, payload); await load(); toast("تم"); } catch (err) { toast(err.message); b.disabled = false; }
 };

@@ -71,3 +71,7 @@ button,input,textarea,select{font-family:inherit}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:390px){.cat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .btn.ghost.danger{color:#ef4444;border-color:#ef4444}
+
+/* بطاقة الباقة: الصورة أوضح والاسم ما ينضغط */
+.pkg-thumb{height:72px}
+.pkg.wide>div:last-child{flex:1;min-width:0;text-align:right}
