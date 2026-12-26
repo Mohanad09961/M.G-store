@@ -469,7 +469,7 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
 }));
 
 app.post("/api/orders", limit(60), route(async (req, res) => {
-  const { userId, packageId, playerId, quantity } = req.body || {};
+  const { userId, packageId, playerId, quantity, price } = req.body || {};
   const cleanPlayerId = String(playerId || "").trim();
   if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
@@ -479,6 +479,8 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
     const pkg = db.packages.find((p) => p.id === packageId);
     if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
+    // إذا غيّر الأدمن السعر والصفحة مفتوحة: لا نخصم قبل أن يرى الزبون السعر الجديد
+    if (Number(price) !== pkg.price) throw new HttpError(409, "تغير السعر، راجع السعر الجديد وأكد مرة ثانية");
 
     const current = Number(user.balance || 0);
     const total = Number((pkg.price * qty).toFixed(2));
