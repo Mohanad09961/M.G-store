@@ -79,10 +79,13 @@ function setCatalog(next) {
   byId = new Map(cat.groups.flatMap((group) => group.packages.map((item) => [item.id, { group, item }])));
 }
 
+// لكل مزود نسبة ربح لحاله
+const marginOf = (db, id) => (String(id).startsWith("d:") && db.dpMargin) || db.margin;
+
 // السعر: اليدوي إذا كان فوق الكلفة، وإلا الكلفة + نسبة الربح
 function priceOf(db, item) {
   const manual = Number(db.manual[item.id] || 0);
-  return manual > item.cost ? manual : autoPrice(item.cost, db.margin);
+  return manual > item.cost ? manual : autoPrice(item.cost, marginOf(db, item.id));
 }
 // ===== المناسب لسوريا فقط: الشرق الأوسط أو عالمي، ومتوفر بالمخزون =====
 // نسخ وبطاقات بلدان ومناطق تانية بتنخفى تلقائياً (والأدمن بيقدر يظهرها)
@@ -91,10 +94,10 @@ const FOREIGN_CODES = /\b(ID|PH|SG|MY|KR|US|UK|TH|VN|BR|TW|JP|RU|TR|IN|EU|SA|AE|
 const MENA_RE = /middle[\s_-]?east|\bmena\b/i;
 const baseName = (name) => name.replace(MENA_RE, "").replace(/[()\-]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 
-function fitsSyria(group, item) {
+function fitsSyria(group, item, ffSource) {
   const text = group.kind === "voucher" ? `${group.name} ${item.name}` : group.name;
   // إذا فري فاير متوفر من Donaport منخفي نسخة G2Bulk (الأدمن بيقدر يظهرها)
-  if (DONAPORT_API_KEY && group.id !== DP_GROUP && group.kind === "topup" && /free ?fire/i.test(text) && MENA_RE.test(text)
+  if (DONAPORT_API_KEY && ffSource !== "g2" && group.id !== DP_GROUP && group.kind === "topup" && /free ?fire/i.test(text) && MENA_RE.test(text)
       && cat.groups.some((g) => g.id === DP_GROUP)) return false;
   if (MENA_RE.test(text)) return true;
   if (FOREIGN_WORDS.test(text) || FOREIGN_CODES.test(text)) return false;
@@ -106,8 +109,9 @@ function fitsSyria(group, item) {
 }
 
 function sellable(db, group) {
+  if (group.id === DP_GROUP && db.ffSource === "g2") return [];
   if (!(group.id === DP_GROUP ? DONAPORT_API_KEY : G2BULK_API_KEY) || db.hidden[group.id] === true) return [];
-  return group.packages.filter((item) => item.stock !== 0 && (db.hidden[group.id] === false || fitsSyria(group, item)));
+  return group.packages.filter((item) => item.stock !== 0 && (db.hidden[group.id] === false || fitsSyria(group, item, db.ffSource)));
 }
 const visibleGroups = (db) => cat.groups.map((g) => ({ ...g, packages: sellable(db, g) })).filter((g) => g.packages.length);
 const findItem = (db, id) => {
@@ -140,6 +144,8 @@ function normalize(data) {
     manual: data.manual && typeof data.manual === "object" ? data.manual : {},
     margin: Number(data.margin) >= 1 ? Number(data.margin) : DEFAULT_MARGIN,
     hidden: data.hidden || {},
+    dpMargin: Number(data.dpMargin) >= 1 ? Number(data.dpMargin) : null,
+    ffSource: data.ffSource === "g2" ? "g2" : "dp", // من وين بينشحن فري فاير
     codes: data.codes || {}, // أكواد قديمة محفوظة، لا تحذف
     rate: Number(data.rate) > 0 ? Number(data.rate) : defaultDb().rate,
     users: Array.isArray(data.users) ? data.users : [],
@@ -514,7 +520,7 @@ async function applyDonaport(id, json, from) {
     const o = db.orders.find((x) => x.id === id);
     if (!o || o.status !== from) return;
     o.g2.orderId = json.order_id;
-    if (json.status === "completed") o.status = "done";
+    if (json.status === "completed") { o.status = "done"; delete o.note; }
     else if (json.status === "refunded") { refund(db, o); o.note = "فشل الشحن عند المزود وتم الاسترجاع تلقائياً"; }
     else o.status = "processing";
   });
@@ -942,9 +948,12 @@ app.get("/api/admin/overview", checkAdminPass, route(async (req, res) => {
     depositRequests: db.depositRequests,
     orders: db.orders,
     categories: SECTIONS,
-    groups: cat.groups.map((g) => ({ id: g.id, section: g.section, name: g.name, count: g.packages.length, hidden: !sellable(db, g).length })),
+    groups: cat.groups.map((g) => ({ id: g.id, section: g.section, name: g.name, count: g.packages.length, hidden: !sellable(db, g).length, provider: g.id === DP_GROUP ? "dp" : "g2", ff: g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name) })),
     rate: db.rate || null,
     margin: db.margin,
+    dpMargin: db.dpMargin || db.margin,
+    ffSource: db.ffSource,
+    dpConfigured: Boolean(DONAPORT_API_KEY),
     configured: Boolean(G2BULK_API_KEY),
     g2Balance,
     dpBalance: DONAPORT_API_KEY ? await dp("/balance").then((r) => r.balance ?? null, () => null) : undefined,
@@ -974,25 +983,48 @@ app.post("/api/admin/hide", checkAdminPass, route(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// كل قسم بالأدمن بيحفظ شغلته بس: اللي ما انبعت ما بيتغير
 app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
-  const { rate, margin, manual } = req.body || {};
-  const newRate = Number(rate);
-  const newMargin = Number(margin);
-  if (!(newRate >= 1 && newRate <= 1e9)) throw new HttpError(400, "سعر الصرف غير صحيح");
-  if (!(newMargin >= 1 && newMargin <= 200)) throw new HttpError(400, "نسبة الربح لازم تكون بين 1 و200");
+  const { rate, margin, dpMargin, manual } = req.body || {};
+  const percent = (v) => {
+    const n = Number(v);
+    if (!(n >= 1 && n <= 200)) throw new HttpError(400, "نسبة الربح لازم تكون بين 1 و200");
+    return n;
+  };
   await commit((db) => {
+    if (rate !== undefined) {
+      if (!(Number(rate) >= 1 && Number(rate) <= 1e9)) throw new HttpError(400, "سعر الصرف غير صحيح");
+      db.rate = Number(rate);
+    }
+    if (margin !== undefined) {
+      if (!db.dpMargin) db.dpMargin = db.margin; // تغيير ربح G2Bulk ما يغيّر ربح Donaport
+      db.margin = percent(margin);
+    }
+    if (dpMargin !== undefined) db.dpMargin = percent(dpMargin);
     // فقط المنتجات المرسلة، والفاضي يرجع للسعر التلقائي
     for (const [id, raw] of Object.entries(manual || {})) {
       const item = byId.get(id)?.item;
-      if (!item) continue;
+      if (!item) throw new HttpError(409, "تغيرت قائمة المنتجات، حدّث الصفحة وأعد الحفظ");
       if (raw === "" || raw === null) { delete db.manual[id]; continue; }
       const price = Number(Number(raw).toFixed(2));
       if (!(price > 0 && price <= 100000)) throw new HttpError(400, "سعر غير صحيح: " + item.name);
       if (price <= item.cost) throw new HttpError(400, `${item.name}: السعر $${price} تحت الكلفة $${item.cost}`);
       db.manual[id] = price;
     }
-    db.margin = newMargin;
-    db.rate = newRate;
+  });
+  res.json({ ok: true });
+}));
+
+app.post("/api/admin/ffsource", checkAdminPass, route(async (req, res) => {
+  const source = req.body?.source;
+  if (!["dp", "g2"].includes(source)) throw new HttpError(400, "اختيار غير صحيح");
+  const ff = cat.groups.filter((g) => g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name));
+  if (!ff.some((g) => (g.id === DP_GROUP) === (source === "dp")) || (source === "dp" && !DONAPORT_API_KEY)) {
+    throw new HttpError(400, "فري فاير مو متوفر عند هالمزود حالياً، اعمل مزامنة أول");
+  }
+  await commit((db) => {
+    db.ffSource = source;
+    for (const g of ff) delete db.hidden[g.id];
   });
   res.json({ ok: true });
 }));
