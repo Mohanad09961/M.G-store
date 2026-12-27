@@ -786,7 +786,16 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
     if (check && !check.valid && ["invalid_uid", "region_unsupported"].includes(check.code)) {
       throw new HttpError(400, check.code === "region_unsupported" ? "الحساب مو على سيرفر الشرق الأوسط" : "Player ID غير موجود");
     }
-    return res.json({ ok: true, name: check?.player_name || null });
+    let name = check?.player_name || null;
+    // إذا Donaport ما رجّع الاسم منجيبه من G2Bulk (فحص بس، ما في شراء)
+    const g2ff = !name && G2BULK_API_KEY && cat.groups.find((g) => g.id !== DP_GROUP && g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name));
+    if (g2ff) {
+      try {
+        const r = await g2("/v1/games/checkPlayerId", { body: { game: g2ff.code, user_id: id } });
+        if (r.valid === "valid") name = r.name || null;
+      } catch (err) { console.error("G2Bulk check:", err.message); }
+    }
+    return res.json({ ok: true, name });
   }
   let result = null;
   try {
