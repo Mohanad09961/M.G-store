@@ -6,6 +6,13 @@
 <title>M.G Store — الأدمن</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
+<style>
+details{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;padding:0 12px}
+summary{cursor:pointer;padding:12px 0;font-weight:800}
+.pr{display:grid;grid-template-columns:1fr 110px;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.pr .input{margin:0;text-align:center}.pr small{display:block;color:var(--muted)}
+.off{color:#fbbf24}
+</style>
 </head>
 <body>
 <div class="toast" id="toast" hidden></div>
@@ -27,22 +34,16 @@
     <div class="grid" id="stats" style="margin-bottom:14px"></div>
     <input class="input" id="search" type="search" placeholder="بحث...">
     <div class="card" id="list"></div>
-    <form class="card" id="vouchers" hidden>
-      <h2>أكواد تلقائية من G2Bulk</h2>
-      <p class="muted">الكود يُشترى فقط عندما يطلبه زبون. اختر لكل منتج الكود المطابق له (انتبه للبلد والقيمة).</p>
-      <div id="vlist"></div>
-      <button class="btn">حفظ الأكواد</button>
-    </form>
     <form class="card" id="settings" hidden>
-      <h2>سعر الصرف (ليرة لكل 1$)</h2>
-      <input class="input" id="rate" type="number" inputmode="decimal" step="any" min="1" required>
-      <h2>أسعار الباقات بالدولار</h2>
-      <div id="prices"></div>
-      <h2>ربط G2Bulk (شحن تلقائي)</h2>
       <p class="muted" id="g2info" style="white-space:pre-line"></p>
-      <div id="g2box" hidden>
-        <div id="g2map"></div>
-      </div>
+      <button class="btn ghost" type="button" id="sync" style="margin-bottom:12px">مزامنة مع G2Bulk الآن</button>
+      <label class="muted">سعر الصرف (ليرة لكل 1$)<input class="input" id="rate" type="number" inputmode="decimal" step="any" min="1" required></label>
+      <label class="muted">نسبة ربحك % (بتتطبق على كل المنتجات)<input class="input" id="margin" type="number" inputmode="decimal" step="any" min="1" max="200" required></label>
+      <p class="muted">الأسعار بتتحسب لحالها. اختر منتج لتشوف التكلفة والربح، واكتب بالخانة فقط إذا بدك سعر خاص.</p>
+      <select class="input" id="section"></select>
+      <select class="input" id="group"></select>
+      <label class="muted" id="hideRow"><input type="checkbox" id="hide"> مخفي من المتجر (غير المناسب لسوريا بينخفى تلقائياً)</label>
+      <div id="prices"></div>
       <button class="btn">حفظ</button>
     </form>
   </div>
@@ -77,98 +78,59 @@ async function load() {
   data.orders = Array.isArray(data.orders) ? data.orders : [];
   data.users = Array.isArray(data.users) ? data.users : [];
   data.packages = Array.isArray(data.packages) ? data.packages : [];
-  fillSettings();
-  await loadG2();
-  await loadVouchers();
-  $("provider").textContent = data.auto ? "الشحن: تلقائي للباقات المربوطة" : "الشحن: يدوي";
+  await fillSettings();
+  $("provider").textContent = data.configured ? "الشحن: تلقائي عبر G2Bulk" : "الشحن: يدوي (ما في مفتاح G2Bulk)";
   $("login").hidden = true;
   $("panel").hidden = false;
   render();
 }
-function fillSettings() {
-  $("rate").value = data.rate ?? "";
-  $("prices").innerHTML = data.packages.map((p) => `<label class="muted">${esc(p.name)}<input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${esc(Number(p.price))}" required></label>`).join("");
+const money = (n) => "$" + Number(n).toFixed(2);
+const margin = () => Number($("margin").value) || 0;
+let items = [], edits = {};
+function priceNote(input) {
+  const p = items.find((x) => x.id === input.dataset.id);
+  const auto = Math.ceil(p.cost * (1 + margin() / 100) * 100 - 1e-7) / 100;
+  const price = input.value ? Number(input.value) : auto;
+  input.placeholder = auto.toFixed(2);
+  const note = input.parentElement.querySelector(".calc");
+  note.textContent = `الكلفة ${money(p.cost)} · البيع ${money(price)} · الربح ${money(price - p.cost)}`;
+  note.style.color = price <= p.cost ? "#ef4444" : "";
 }
-let g2Ready = false;
-const G2_LOCAL = { freefire: "Free Fire", pubg: "PUBG Mobile", codm: "Call of Duty Mobile" };
-const localGame = (p) => p.game || (String(p.id).startsWith("ff-") ? "freefire" : "");
-const chosenGames = () => Object.fromEntries([...document.querySelectorAll("[data-game]")].map((s) => [s.dataset.game, s.value]));
-function suggest(p, list) {
-  if (p.id === "ff-week" || p.id === "ff-month") {
-    const re = p.id === "ff-week" ? /^weekly membership$/i : /^monthly membership$/i;
-    return list.find((c) => re.test(c.name))?.name;
+async function loadGroup() {
+  const id = $("group").value;
+  $("hideRow").hidden = !id;
+  items = [];
+  if (id) {
+    const res = await api("/api/admin/group?id=" + encodeURIComponent(id));
+    if ($("group").value !== id) return;
+    items = res.packages;
+    $("hide").checked = res.hidden;
   }
-  const amount = p.diamonds || String(p.name).match(/^\d+/)?.[0];
-  // الرقم لوحده أو مع وحدته فقط (ليس قسيمة أو WOW Coins)
-  return amount && list.find((c) => new RegExp(`^${amount}\\s*(UC|CP|Diamonds)?$`, "i").test(String(c.name).replace(/,/g, "").trim()))?.name;
+  $("prices").innerHTML = items.map((p) => `<div class="pr"><div>${esc(p.name)}<small class="calc"></small>${p.stock === 0 ? '<small class="off">نفد من المورد</small>' : ""}</div>
+    <input class="input" type="number" inputmode="decimal" step="0.01" min="0.01" data-id="${esc(p.id)}" value="${p.id in edits ? esc(edits[p.id]) : p.manual || ""}" aria-label="سعر خاص"></div>`).join("");
+  document.querySelectorAll("#prices input").forEach(priceNote);
 }
-async function loadG2(picked) {
-  g2Ready = false;
-  const g = await api("/api/admin/g2bulk" + (picked ? "?" + new URLSearchParams(picked) : ""));
-  $("g2box").hidden = !g.configured || !!g.error;
-  $("g2info").textContent = !g.configured ? "أضف G2BULK_API_KEY في Render لتفعيل الربط."
-    : g.error ? "تعذر الاتصال بـ G2Bulk: " + g.error : "رصيدك عند G2Bulk: $" + Number(g.balance || 0).toFixed(2)
-      + (g.auto ? " · ربط تلقائي (الشرق الأوسط): " + (Object.values(g.auto.games).join("، ") || "لا شيء") + (g.auto.mapped ? ` · تم ربط ${g.auto.mapped} باقة` : "") : "")
-      + [...(g.auto?.notes || []), ...(g.auto?.skipped || [])].map((n) => "\n⚠️ " + n).join("");
-  if ($("g2box").hidden) return;
-  $("g2map").innerHTML = Object.entries(G2_LOCAL).map(([local, title]) => {
-    const saved = g.saved.games?.[local] || (local === "freefire" ? g.saved.game : "");
-    const current = picked ? picked[local] : saved;
-    const list = g.catalogues[local] || [];
-    const products = data.packages.filter((p) => (p.type || "id_topup") === "id_topup" && localGame(p) === local);
-    const options = (g.games[local] || []).map((x) => `<option value="${esc(x.code)}" ${x.code === current ? "selected" : ""}>${esc(x.name)} (${esc(x.code)})</option>`).join("");
-    const rows = !list.length ? "" : products.map((p) => {
-      const linked = (current === saved && g.saved.map[p.id]) || suggest(p, list);
-      return `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-map="${esc(p.id)}" data-local="${local}"><option value="">يدوي</option>${list.map((c) => `<option value="${esc(c.name)}" ${linked === c.name ? "selected" : ""}>${esc(c.name)} — كلفتك $${Number(c.amount).toFixed(2)}</option>`).join("")}</select></label>`;
-    }).join("");
-    return `<h2>${title}</h2><select class="input" data-game="${local}"><option value="">بدون (شحن يدوي)</option>${options}</select>${rows}`;
-  }).join("");
-  const warnLoss = () => document.querySelectorAll("[data-map]").forEach((s) => {
-    const cost = Number(g.catalogues[s.dataset.local].find((c) => c.name === s.value)?.amount);
-    const price = Number(document.querySelector(`#prices input[data-id="${s.dataset.map}"]`)?.value);
-    const loss = s.value && cost >= price;
-    s.style.borderColor = loss ? "#ef4444" : "";
-    let note = s.parentElement.querySelector(".loss");
-    if (!note) { note = document.createElement("div"); note.className = "loss"; note.style.color = "#ef4444"; s.parentElement.appendChild(note); }
-    note.textContent = loss ? `⚠️ خسارة أو بدون ربح: الكلفة $${cost.toFixed(2)} والبيع $${price.toFixed(2)}` : "";
-  });
-  $("g2map").onchange = (e) => e.target.dataset.game ? loadG2(chosenGames()).catch((err) => toast(err.message)) : warnLoss();
-  $("prices").oninput = warnLoss;
-  warnLoss();
-  g2Ready = true;
+function fillGroups() {
+  const current = $("group").value;
+  const list = data.groups.filter((g) => g.section === $("section").value);
+  $("group").innerHTML = list.map((g) => `<option value="${esc(g.id)}">${g.hidden ? "🚫 " : ""}${esc(g.name)} (${Number(g.count)})</option>`).join("") || '<option value="">لا يوجد شيء بهذا القسم</option>';
+  if (list.some((g) => g.id === current)) $("group").value = current;
+  return loadGroup();
 }
-let vouchersReady = false;
-const BRANDS = [[/^card-apple/, /itunes|apple/i], [/^card-google/, /google play/i], [/^card-psn/, /playstation|psn/i], [/^card-xbox/, /xbox/i], [/^card-steam/, /steam/i],
-  [/^card-amazon/, /amazon/i], [/^card-netflix|^nf-/, /netflix/i], [/^tg-/, /telegram/i], [/^dc-/, /discord/i], [/^ai-chatgpt/, /chatgpt/i], [/^rbx-/, /roblox/i], [/^val-/, /valorant/i]];
-async function loadVouchers() {
-  vouchersReady = false;
-  let v;
-  try { v = await api("/api/admin/vouchers"); } catch (err) { return toast(err.message); }
-  if (!v.configured) return;
-  const rows = data.packages.filter((p) => p.type !== "id_topup").map((p) => {
-    const brand = BRANDS.find(([id]) => id.test(p.id));
-    const list = brand ? v.products.filter((x) => brand[1].test(x.category + " " + x.title)) : [];
-    if (!list.length) return "";
-    return `<label class="muted">${esc(p.name)} ← سعر بيعك $${Number(p.price).toFixed(2)}<select class="input" data-voucher="${esc(p.id)}" data-price="${Number(p.price)}"><option value="">بدون (يدوي)</option>${list.map((x) => `<option value="${Number(x.id)}" data-cost="${x.price}" ${v.saved[p.id] === x.id ? "selected" : ""}>${esc(x.title)} — كلفتك $${x.price.toFixed(2)}${x.stock ? "" : " (غير متوفر)"}</option>`).join("")}</select></label>`;
-  });
-  $("vlist").innerHTML = rows.join("") || '<p class="muted">لا توجد أكواد مطابقة.</p>';
-  const warn = () => document.querySelectorAll("[data-voucher]").forEach((s) => {
-    const cost = Number(s.selectedOptions[0]?.dataset.cost);
-    const loss = s.value && cost >= Number(s.dataset.price);
-    let note = s.parentElement.querySelector(".loss");
-    if (!note) { note = document.createElement("div"); note.className = "loss"; note.style.color = "#ef4444"; s.parentElement.appendChild(note); }
-    note.textContent = loss ? `⚠️ خسارة: الكلفة $${cost.toFixed(2)}، ارفع سعر البيع (لن يُشترى)` : "";
-  });
-  $("vlist").onchange = warn;
-  warn();
-  vouchersReady = true;
+async function fillSettings() {
+  $("rate").value = data.rate ?? "";
+  $("margin").value = data.margin;
+  const section = $("section").value;
+  $("section").innerHTML = data.categories.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${data.groups.filter((g) => g.section === c.id).length})</option>`).join("");
+  if (section) $("section").value = section;
+  edits = {};
+  $("g2info").textContent = !data.configured ? "⚠️ أضف G2BULK_API_KEY في Render، بدونه المتجر فاضي."
+    : `رصيدك عند G2Bulk: ${data.g2Balance === null ? "غير معروف" : money(data.g2Balance)}\nالظاهر للزبائن: ${data.groups.filter((g) => !g.hidden).length} من ${data.groups.length} · آخر مزامنة: ${data.syncedAt ? new Date(data.syncedAt).toLocaleString("ar") : "لم تتم بعد"}`
+      + (data.syncing ? "\n⏳ المزامنة شغالة، اضغط تحديث بعد دقيقتين" : "")
+      + data.syncNotes.map((n) => "\n⚠️ " + n).join("");
+  $("sync").hidden = !data.configured;
+  await fillGroups();
 }
-$("vouchers").onsubmit = async (e) => {
-  e.preventDefault();
-  const map = Object.fromEntries([...document.querySelectorAll("[data-voucher]")].map((s) => [s.dataset.voucher, s.value]));
-  try { await api("/api/admin/vouchers", "POST", { map }); await load(); toast("تم الحفظ"); }
-  catch (err) { toast(err.message); }
-};
 function actions(kind, id, yes, yesText, no, noText) {
   return `<div class="acts"><button class="btn" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${yes}">${yesText}</button><button class="btn ghost" data-url="/api/admin/${kind}/${encodeURIComponent(id)}/${no}">${noText}</button></div>`;
 }
@@ -178,7 +140,6 @@ function match(...fields) {
 }
 function render() {
   $("settings").hidden = tab !== "settings";
-  $("vouchers").hidden = tab !== "settings" || !vouchersReady;
   $("list").hidden = tab === "settings";
   $("search").hidden = tab === "settings";
   const stat = (label, value) => `<div class="card" style="margin:0"><div class="muted">${label}</div><div class="price">${value}</div></div>`;
@@ -190,7 +151,7 @@ function render() {
   const orderStatus = { done: "تم", refunded: "مسترجع", sending: "جاري الإرسال", processing: "قيد الشحن", review: "بحاجة للمراجعة", paid_from_wallet: "مدفوع من الرصيد" };
   const rows = {
     deposits: () => data.depositRequests.filter((d) => match(d.userName, d.txRef)).map((d) => `<div class="row"><div><b>${esc(d.userName || "زبون")}</b> — ${Number(d.amountSyp) > 0 ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س = " : ""}$${Number(d.amount || 0).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef || "—")}${d.status === "pending" && !d.amountSyp ? " · ⚠️ طلب قديم: تأكد من العملة قبل القبول" : ""}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : d.status === "rejected" ? "مرفوض" : esc(d.status || "غير معروف")}</span>`}</div>`),
-    orders: () => data.orders.filter((o) => match(o.userId, o.playerId)).map((o) => `<div class="row"><div><b>${esc(o.userId || "زبون")}</b> — ${esc(o.packageName || "باقة")} × ${Number(o.quantity || 0)}<div class="muted">Player ID: ${esc(o.playerId || "—")} · $${Number(o.price || 0).toFixed(2)}${o.status === "review" ? " · ⚠️ تأكد من G2Bulk قبل أي إجراء" : ""}${o.note ? " · " + esc(o.note) : ""}</div></div>${["paid_from_wallet", "processing", "review"].includes(o.status) ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${esc(orderStatus[o.status] || o.status || "غير معروف")}</span>`}</div>`),
+    orders: () => data.orders.filter((o) => match(o.userId, o.playerId)).map((o) => `<div class="row"><div><b>${esc(o.userId || "زبون")}</b> — ${esc(o.packageName || "باقة")} × ${Number(o.quantity || 0)}<div class="muted">${o.targetAccount ? "التواصل: " + esc(o.targetAccount) : "Player ID: " + esc(o.playerId || "—")}${o.serverId ? " · سيرفر: " + esc(o.serverId) : ""} · $${Number(o.price || 0).toFixed(2)}${o.status === "review" ? " · ⚠️ تأكد من G2Bulk قبل أي إجراء" : ""}${o.note ? " · " + esc(o.note) : ""}</div></div>${["paid_from_wallet", "processing", "review"].includes(o.status) ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${esc(orderStatus[o.status] || o.status || "غير معروف")}</span>`}</div>`),
     users: () => data.users.filter((u) => match(u.name, u.contact)).map((u) => `<div class="row"><div>${esc(u.name || "—")}<div class="muted">${esc(u.contact || "—")}</div><b class="price" style="font-size:16px">$${Number(u.balance || 0).toFixed(2)}</b></div><div class="acts"><button class="btn" data-balance="${esc(u.id)}">تعديل الرصيد</button><button class="btn ghost danger" data-delete="${esc(u.id)}">حذف</button></div></div>`)
   }[tab]();
   $("list").innerHTML = rows.join("") || '<p class="muted">لا يوجد شيء بعد.</p>';
@@ -207,15 +168,24 @@ $("login").onsubmit = async (e) => {
 };
 $("settings").onsubmit = async (e) => {
   e.preventDefault();
-  const prices = Object.fromEntries([...document.querySelectorAll("#prices input")].map((i) => [i.dataset.id, Number(i.value)]));
-  const rate = Number($("rate").value);
-  if (!Number.isFinite(rate) || rate <= 0 || Object.values(prices).some((price) => !Number.isFinite(price) || price <= 0)) return toast("تأكد من إدخال أسعار وأرقام صحيحة أكبر من صفر.");
-  const button = $("settings").querySelector("button");
+  const manual = edits;
+  const button = e.submitter;
   if (button) button.disabled = true;
-  try { const g2 = g2Ready ? { games: chosenGames(), map: Object.fromEntries([...document.querySelectorAll("[data-map]")].map((s) => [s.dataset.map, s.value])) } : undefined;
-    await api("/api/admin/settings", "POST", { rate, prices, g2 }); await load(); toast("تم الحفظ"); }
+  try { await api("/api/admin/settings", "POST", { rate: Number($("rate").value), margin: margin(), manual }); await load(); toast("تم الحفظ"); }
   catch (err) { toast(err.message); }
   finally { if (button) button.disabled = false; }
+};
+$("margin").oninput = () => document.querySelectorAll("#prices input").forEach(priceNote);
+$("prices").oninput = (e) => { edits[e.target.dataset.id] = e.target.value; priceNote(e.target); };
+$("section").onchange = () => fillGroups().catch((e) => toast(e.message));
+$("group").onchange = () => loadGroup().catch((e) => toast(e.message));
+$("hide").onchange = () => api("/api/admin/hide", "POST", { id: $("group").value, hidden: $("hide").checked })
+  .then(() => toast($("hide").checked ? "تم الإخفاء" : "تم الإظهار"), (e) => toast(e.message));
+$("sync").onclick = async () => {
+  $("sync").disabled = true;
+  try { await api("/api/admin/sync", "POST"); await load(); toast("بلشت المزامنة، اضغط تحديث بعد دقيقتين"); }
+  catch (err) { toast(err.message); }
+  finally { $("sync").disabled = false; }
 };
 $("refresh").onclick = () => load().catch((err) => toast(err.message));
 document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {

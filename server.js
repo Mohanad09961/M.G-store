@@ -15,11 +15,6 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
-const PRICE_VERSION = 9; // أسعار الشرق الأوسط حسب كلفة G2Bulk (كانون الأول 2026)
-// باقات قديمة من db.json السابق (مو من باقات الشرق الأوسط) بتنشال عند الترقية
-const OBSOLETE_IDS = ["ff-341", "ff-572", "ff-1166", "ff-weekly"];
-// الأسعار يلي بتتحدث مرة وحدة على قاعدة البيانات الموجودة
-const REPRICED_IDS = ["ff-110", "ff-231", "ff-583", "ff-1188", "ff-2420", "ff-week", "ff-month", "pubg-60", "pubg-325", "pubg-660", "pubg-1800", "card-apple-5", "card-apple-10", "card-apple-25", "card-apple-50", "card-apple-100", "dc-nitro-basic-1m"];
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
@@ -31,7 +26,7 @@ app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
     "Strict-Transport-Security": "max-age=31536000",
-    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   });
   if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
   next();
@@ -54,194 +49,65 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
-function defaultCategories() {
-  return [
-    { id: "games", name: "قسم الألعاب", icon: "🎮", tag: "GAMES" },
-    { id: "apps", name: "قسم شحن التطبيقات", icon: "📱", tag: "APPS" },
-    { id: "ai", name: "أدوات الذكاء الاصطناعي", icon: "🤖", tag: "AI TOOLS" },
-    { id: "cards", name: "بطاقات رقمية", icon: "🎁", tag: "GIFT CARDS" }
-  ];
+// ===== الكتالوج: كل ما هو موجود عند G2Bulk، وفقط ما هو موجود =====
+const DEFAULT_MARGIN = 4; // % ربح فوق الكلفة
+const ceil2 = (x) => Math.ceil(x * 100 - 1e-7) / 100;
+const autoPrice = (cost, margin) => ceil2(cost * (1 + margin / 100));
+const SECTIONS = [
+  { id: "games", name: "قسم الألعاب" },
+  { id: "apps", name: "قسم شحن التطبيقات" },
+  { id: "ai", name: "أدوات الذكاء الاصطناعي" },
+  { id: "cards", name: "بطاقات رقمية" }
+];
+const AI_RE = /chatgpt|openai|claude|anthropic|gemini|midjourney|perplexity|cursor|copilot|\bgrok\b|elevenlabs|runway/i;
+const APP_GAME_RE = /telegram|bigo|\bimo\b|likee|poppo|tiktok|\blive\b|chat/i;
+const APP_CARD_RE = /telegram|discord|twitch|tango|\bimo\b|yalla live|exitlag|tiktok|spotify|youtube/i;
+const POPULAR = [/free ?fire.*middle east/i, /^pubg mobile$/i, /^mobile legends$/i, /free ?fire/i];
+const rank = (g) => { const i = POPULAR.findIndex((re) => re.test(g.name)); return i < 0 ? POPULAR.length : i; };
+
+let cat = { groups: [], syncedAt: null };
+let byId = new Map();
+function setCatalog(next) {
+  next.groups.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  cat = next;
+  byId = new Map(cat.groups.flatMap((group) => group.packages.map((item) => [item.id, { group, item }])));
 }
 
+// السعر: اليدوي إذا كان فوق الكلفة، وإلا الكلفة + نسبة الربح
+function priceOf(db, item) {
+  const manual = Number(db.manual[item.id] || 0);
+  return manual > item.cost ? manual : autoPrice(item.cost, db.margin);
+}
+// ===== المناسب لسوريا فقط: الشرق الأوسط أو عالمي، ومتوفر بالمخزون =====
+// نسخ وبطاقات بلدان ومناطق تانية بتنخفى تلقائياً (والأدمن بيقدر يظهرها)
+const FOREIGN_WORDS = /\b(usa?\b|united states|united kingdom|united arab|emirates|uae|saudi|ksa|turkey|turkiye|brazil|latam|europe|indonesia|malaysia|singapore|philippines|thailand|vietnam|cambodia|taiwan|hong ?kong|japan|korea|china|india|russia|cis|bangladesh|pakistan|mexico|south africa|americas?|asia|sea|sgmy|garena|egypt|kuwait|qatar|bahrain|oman|lebanon|jordan|iraq|canada|australia|germany|france|italy|spain|poland|argentina|colombia|chile|peru)\b/i;
+const FOREIGN_CODES = /\b(ID|PH|SG|MY|KR|US|UK|TH|VN|BR|TW|JP|RU|TR|IN|EU|SA|AE|IDR|INR|BRL|MXN|SAR|AED|MYR|THB|VND|TWD|HKD|SGD|KRW|ZAR|PHP|TRY|EUR|GBP)\b/;
+const MENA_RE = /middle[\s_-]?east|\bmena\b/i;
+const baseName = (name) => name.replace(MENA_RE, "").replace(/[()\-]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+
+function fitsSyria(group, item) {
+  const text = group.kind === "voucher" ? `${group.name} ${item.name}` : group.name;
+  if (MENA_RE.test(text)) return true;
+  if (FOREIGN_WORDS.test(text) || FOREIGN_CODES.test(text)) return false;
+  if (/free ?fire/i.test(text) && group.kind === "topup") return false; // حسابات سوريا على سيرفر الميدل ايست
+  if (/mobile legends (exclusive|special)/i.test(text)) return false;
+  if (/valorant riot \d+\$/i.test(item.name)) return false; // بطاقات أمريكية
+  // إذا في نسخة MENA من نفس اللعبة منعرضها هي بس
+  return !(group.kind === "topup" && cat.groups.some((g) => g !== group && MENA_RE.test(g.name) && baseName(g.name) === baseName(group.name)));
+}
+
+function sellable(db, group) {
+  if (!G2BULK_API_KEY || db.hidden[group.id] === true) return [];
+  return group.packages.filter((item) => item.stock !== 0 && (db.hidden[group.id] === false || fitsSyria(group, item)));
+}
+const visibleGroups = (db) => cat.groups.map((g) => ({ ...g, packages: sellable(db, g) })).filter((g) => g.packages.length);
+const findItem = (db, id) => {
+  const found = byId.get(String(id));
+  return found && sellable(db, found.group).includes(found.item) ? found : null;
+};
+
 function defaultDb() {
-  return {
-    categories: defaultCategories(),
-    packages: [
-      // 1. Free Fire
-      { id: "ff-110", name: "110 جوهرة Free Fire", diamonds: 110, price: 1.00, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-231", name: "231 جوهرة Free Fire", diamonds: 231, price: 1.99, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-583", name: "583 جوهرة Free Fire", diamonds: 583, price: 4.99, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-1188", name: "1188 جوهرة Free Fire", diamonds: 1188, price: 9.99, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-2420", name: "2420 جوهرة Free Fire", diamonds: 2420, price: 19.75, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-week", name: "العضوية الأسبوعية Free Fire", diamonds: 0, price: 2.05, category: "games", game: "freefire", type: "id_topup" },
-      { id: "ff-month", name: "العضوية الشهرية Free Fire", diamonds: 0, price: 9.99, category: "games", game: "freefire", type: "id_topup" },
-
-      // 2. PUBG Mobile
-      { id: "pubg-60", name: "60 UC PUBG Mobile", diamonds: 0, price: 1.00, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-180", name: "180 UC PUBG Mobile", diamonds: 0, price: 3.65, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-325", name: "325 UC PUBG Mobile", diamonds: 0, price: 4.99, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-660", name: "660 UC PUBG Mobile", diamonds: 0, price: 9.99, category: "games", game: "pubg", type: "id_topup" },
-      { id: "pubg-1800", name: "1800 UC PUBG Mobile", diamonds: 0, price: 24.99, category: "games", game: "pubg", type: "id_topup" },
-
-      // 3. Mobile Legends
-      { id: "mlbb-86", name: "86 Diamonds MLBB", diamonds: 0, price: 1.85, category: "games", game: "mlbb", type: "id_topup" },
-      { id: "mlbb-172", name: "172 Diamonds MLBB", diamonds: 0, price: 3.65, category: "games", game: "mlbb", type: "id_topup" },
-      { id: "mlbb-257", name: "257 Diamonds MLBB", diamonds: 0, price: 5.35, category: "games", game: "mlbb", type: "id_topup" },
-      { id: "mlbb-706", name: "706 Diamonds MLBB", diamonds: 0, price: 14.20, category: "games", game: "mlbb", type: "id_topup" },
-
-      // 4. COD Mobile
-      { id: "codm-80", name: "80 CP COD Mobile", diamonds: 0, price: 1.45, category: "games", game: "codm", type: "id_topup" },
-      { id: "codm-420", name: "420 CP COD Mobile", diamonds: 0, price: 6.40, category: "games", game: "codm", type: "id_topup" },
-      { id: "codm-880", name: "880 CP COD Mobile", diamonds: 0, price: 12.60, category: "games", game: "codm", type: "id_topup" },
-      { id: "codm-2400", name: "2400 CP COD Mobile", diamonds: 0, price: 31.00, category: "games", game: "codm", type: "id_topup" },
-
-      // 5. Roblox
-      { id: "rbx-400", name: "400 Robux", diamonds: 0, price: 6.20, category: "games", game: "roblox", type: "code_delivery" },
-      { id: "rbx-800", name: "800 Robux", diamonds: 0, price: 11.90, category: "games", game: "roblox", type: "code_delivery" },
-      { id: "rbx-1700", name: "1700 Robux", diamonds: 0, price: 23.50, category: "games", game: "roblox", type: "code_delivery" },
-
-      // 6. eFootball
-      { id: "ef-130", name: "130 Coins eFootball", diamonds: 0, price: 1.60, category: "games", game: "efootball", type: "manual" },
-      { id: "ef-550", name: "550 Coins eFootball", diamonds: 0, price: 6.30, category: "games", game: "efootball", type: "manual" },
-      { id: "ef-1040", name: "1040 Coins eFootball", diamonds: 0, price: 11.60, category: "games", game: "efootball", type: "manual" },
-
-      // 7. Genshin Impact
-      { id: "gi-60", name: "60 Genesis Crystals", diamonds: 0, price: 1.35, category: "games", game: "genshin", type: "id_topup" },
-      { id: "gi-330", name: "330 Genesis Crystals", diamonds: 0, price: 6.20, category: "games", game: "genshin", type: "id_topup" },
-      { id: "gi-1090", name: "1090 Genesis Crystals", diamonds: 0, price: 18.20, category: "games", game: "genshin", type: "id_topup" },
-
-      // 8. Valorant
-      { id: "val-475", name: "475 VP Valorant", diamonds: 0, price: 6.10, category: "games", game: "valorant", type: "code_delivery" },
-      { id: "val-1000", name: "1000 VP Valorant", diamonds: 0, price: 12.20, category: "games", game: "valorant", type: "code_delivery" },
-      { id: "val-2050", name: "2050 VP Valorant", diamonds: 0, price: 24.10, category: "games", game: "valorant", type: "code_delivery" },
-
-      // 9. Fortnite
-      { id: "fn-1000", name: "1000 V-Bucks Fortnite", diamonds: 0, price: 10.50, category: "games", game: "fortnite", type: "code_delivery" },
-      { id: "fn-2800", name: "2800 V-Bucks Fortnite", diamonds: 0, price: 26.50, category: "games", game: "fortnite", type: "code_delivery" },
-
-      // 10. Brawl Stars
-      { id: "bs-30", name: "30 Gems Brawl Stars", diamonds: 0, price: 2.60, category: "games", game: "brawlstars", type: "manual" },
-      { id: "bs-80", name: "80 Gems Brawl Stars", diamonds: 0, price: 6.20, category: "games", game: "brawlstars", type: "manual" },
-      { id: "bs-170", name: "170 Gems Brawl Stars", diamonds: 0, price: 12.20, category: "games", game: "brawlstars", type: "manual" },
-
-      // 11. Clash of Clans
-      { id: "coc-80", name: "80 Gems Clash of Clans", diamonds: 0, price: 1.45, category: "games", game: "coc", type: "manual" },
-      { id: "coc-500", name: "500 Gems Clash of Clans", diamonds: 0, price: 6.10, category: "games", game: "coc", type: "manual" },
-      { id: "coc-1200", name: "1200 Gems Clash of Clans", diamonds: 0, price: 12.20, category: "games", game: "coc", type: "manual" },
-
-      // 12. FC Mobile
-      { id: "fcm-100", name: "100 FC Points", diamonds: 0, price: 1.45, category: "games", game: "fcmobile", type: "manual" },
-      { id: "fcm-520", name: "520 FC Points", diamonds: 0, price: 6.20, category: "games", game: "fcmobile", type: "manual" },
-      { id: "fcm-1070", name: "1070 FC Points", diamonds: 0, price: 12.20, category: "games", game: "fcmobile", type: "manual" },
-
-      // Apps (موسّع: تيليغرام، تيك توك، ديسكورد، سبوتيفاي، نتفليكس، يوتيوب، سناب، إكس، إنستا، كانفا، كاب كات)
-      { id: "tg-stars-50", name: "50 نجمة Telegram", diamonds: 0, price: 1.40, category: "apps", type: "manual" },
-      { id: "tg-stars-100", name: "100 نجمة Telegram", diamonds: 0, price: 2.60, category: "apps", type: "manual" },
-      { id: "tg-stars-250", name: "250 نجمة Telegram", diamonds: 0, price: 6.30, category: "apps", type: "manual" },
-      { id: "tg-stars-500", name: "500 نجمة Telegram", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
-      { id: "tg-stars-1000", name: "1000 نجمة Telegram", diamonds: 0, price: 23.80, category: "apps", type: "manual" },
-      { id: "tg-premium-1m", name: "Telegram Premium (شهر)", diamonds: 0, price: 6.50, category: "apps", type: "manual" },
-      { id: "tg-premium-3m", name: "Telegram Premium (3 أشهر)", diamonds: 0, price: 17.50, category: "apps", type: "manual" },
-      { id: "tg-premium-12m", name: "Telegram Premium (سنة)", diamonds: 0, price: 42.00, category: "apps", type: "manual" },
-
-      { id: "tt-coins-100", name: "100 عملة TikTok", diamonds: 0, price: 1.65, category: "apps", type: "manual" },
-      { id: "tt-coins-350", name: "350 عملة TikTok", diamonds: 0, price: 5.50, category: "apps", type: "manual" },
-      { id: "tt-coins-700", name: "700 عملة TikTok", diamonds: 0, price: 10.80, category: "apps", type: "manual" },
-      { id: "tt-coins-1400", name: "1400 عملة TikTok", diamonds: 0, price: 21.20, category: "apps", type: "manual" },
-      { id: "tt-coins-3500", name: "3500 عملة TikTok", diamonds: 0, price: 52.00, category: "apps", type: "manual" },
-
-      { id: "dc-nitro-basic-1m", name: "Discord Nitro Basic (شهر)", diamonds: 0, price: 4.70, category: "apps", type: "manual" },
-      { id: "dc-nitro-1m", name: "Discord Nitro (شهر)", diamonds: 0, price: 12.20, category: "apps", type: "manual" },
-      { id: "dc-nitro-12m", name: "Discord Nitro (سنة)", diamonds: 0, price: 118.00, category: "apps", type: "manual" },
-
-      { id: "spot-1m", name: "Spotify Premium (شهر)", diamonds: 0, price: 4.50, category: "apps", type: "manual" },
-      { id: "spot-3m", name: "Spotify Premium (3 أشهر)", diamonds: 0, price: 12.50, category: "apps", type: "manual" },
-
-      { id: "yt-1m", name: "YouTube Premium (شهر)", diamonds: 0, price: 4.80, category: "apps", type: "manual" },
-      { id: "nf-1m", name: "Netflix UHD (شهر)", diamonds: 0, price: 8.50, category: "apps", type: "manual" },
-
-      { id: "snap-plus-1m", name: "Snapchat+ (شهر)", diamonds: 0, price: 5.20, category: "apps", type: "manual" },
-      { id: "x-prem-1m", name: "X Premium (شهر)", diamonds: 0, price: 10.50, category: "apps", type: "manual" },
-      { id: "ig-meta-1m", name: "Meta Verified (شهر)", diamonds: 0, price: 14.50, category: "apps", type: "manual" },
-      { id: "canva-pro-1m", name: "Canva Pro (شهر)", diamonds: 0, price: 4.90, category: "apps", type: "manual" },
-      { id: "capcut-pro-1m", name: "CapCut Pro (شهر)", diamonds: 0, price: 7.50, category: "apps", type: "manual" },
-      { id: "capcut-pro-12m", name: "CapCut Pro (سنة)", diamonds: 0, price: 68.00, category: "apps", type: "manual" },
-      { id: "zoom-pro-1m", name: "Zoom Pro (شهر)", diamonds: 0, price: 17.50, category: "apps", type: "manual" },
-      { id: "linkedin-prem-1m", name: "LinkedIn Premium Career (شهر)", diamonds: 0, price: 34.00, category: "apps", type: "manual" },
-      { id: "duolingo-super-1m", name: "Duolingo Super (شهر)", diamonds: 0, price: 8.50, category: "apps", type: "manual" },
-      { id: "twitch-sub-1m", name: "Twitch Subscription (شهر)", diamonds: 0, price: 6.20, category: "apps", type: "manual" },
-
-      // AI Tools (موسّع لأقصى حد: ChatGPT، Claude، Gemini، Perplexity، Midjourney، Cursor، GitHub Copilot، Runway، ElevenLabs، Grok، Notion AI، Poe)
-      { id: "ai-chatgpt-go", name: "ChatGPT Go (شهر)", diamonds: 0, price: 9.50, category: "ai", type: "manual" },
-      { id: "ai-chatgpt-plus", name: "ChatGPT Plus (شهر)", diamonds: 0, price: 24.00, category: "ai", type: "manual" },
-      { id: "ai-chatgpt-team", name: "ChatGPT Team (شهر)", diamonds: 0, price: 34.00, category: "ai", type: "manual" },
-      { id: "ai-chatgpt-pro", name: "ChatGPT Pro (شهر)", diamonds: 0, price: 225.00, category: "ai", type: "manual" },
-
-      { id: "ai-claude-pro", name: "Claude Pro (شهر)", diamonds: 0, price: 24.50, category: "ai", type: "manual" },
-      { id: "ai-claude-max-5x", name: "Claude Max 5x (شهر)", diamonds: 0, price: 115.00, category: "ai", type: "manual" },
-      { id: "ai-claude-max-20x", name: "Claude Max 20x (شهر)", diamonds: 0, price: 225.00, category: "ai", type: "manual" },
-
-      { id: "ai-gemini-pro", name: "Gemini Pro / AI Studio (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
-      { id: "ai-gemini-ultra", name: "Gemini Ultra (شهر)", diamonds: 0, price: 265.00, category: "ai", type: "manual" },
-
-      { id: "ai-perplexity-pro", name: "Perplexity Pro (شهر)", diamonds: 0, price: 23.50, category: "ai", type: "manual" },
-      { id: "ai-perplexity-1y", name: "Perplexity Pro (سنة)", diamonds: 0, price: 220.00, category: "ai", type: "manual" },
-
-      { id: "ai-midjourney-basic", name: "Midjourney Basic (شهر)", diamonds: 0, price: 12.50, category: "ai", type: "manual" },
-      { id: "ai-midjourney-std", name: "Midjourney Standard (شهر)", diamonds: 0, price: 34.00, category: "ai", type: "manual" },
-      { id: "ai-midjourney-pro", name: "Midjourney Pro (شهر)", diamonds: 0, price: 68.00, category: "ai", type: "manual" },
-
-      { id: "ai-cursor-pro", name: "Cursor Pro (شهر)", diamonds: 0, price: 23.50, category: "ai", type: "manual" },
-      { id: "ai-cursor-biz", name: "Cursor Business (شهر)", diamonds: 0, price: 46.00, category: "ai", type: "manual" },
-      { id: "ai-copilot-pro", name: "GitHub Copilot Pro (شهر)", diamonds: 0, price: 12.50, category: "ai", type: "manual" },
-
-      { id: "ai-runway-std", name: "Runway Standard (شهر)", diamonds: 0, price: 16.50, category: "ai", type: "manual" },
-      { id: "ai-runway-pro", name: "Runway Pro (شهر)", diamonds: 0, price: 39.00, category: "ai", type: "manual" },
-      { id: "ai-eleven-starter", name: "ElevenLabs Starter (شهر)", diamonds: 0, price: 6.90, category: "ai", type: "manual" },
-      { id: "ai-eleven-creator", name: "ElevenLabs Creator (شهر)", diamonds: 0, price: 25.00, category: "ai", type: "manual" },
-      { id: "ai-grok-super", name: "SuperGrok (شهر)", diamonds: 0, price: 34.00, category: "ai", type: "manual" },
-      { id: "ai-notion-ai", name: "Notion AI (شهر)", diamonds: 0, price: 12.50, category: "ai", type: "manual" },
-      { id: "ai-poe-sub", name: "Poe Subscription (شهر)", diamonds: 0, price: 23.00, category: "ai", type: "manual" },
-
-      // Gift Cards (موسّع لأقصى حد: Apple، Google Play، PlayStation، Xbox، Steam، Amazon، Netflix، Spotify)
-      { id: "card-apple-5", name: "بطاقة Apple iTunes $5", diamonds: 0, price: 6.90, category: "cards", type: "code_delivery" },
-      { id: "card-apple-10", name: "بطاقة Apple iTunes $10", diamonds: 0, price: 13.50, category: "cards", type: "code_delivery" },
-      { id: "card-apple-25", name: "بطاقة Apple iTunes $25", diamonds: 0, price: 33.90, category: "cards", type: "code_delivery" },
-      { id: "card-apple-50", name: "بطاقة Apple iTunes $50", diamonds: 0, price: 59.90, category: "cards", type: "code_delivery" },
-      { id: "card-apple-100", name: "بطاقة Apple iTunes $100", diamonds: 0, price: 115.00, category: "cards", type: "code_delivery" },
-
-      { id: "card-google-5", name: "بطاقة Google Play $5", diamonds: 0, price: 6.10, category: "cards", type: "code_delivery" },
-      { id: "card-google-10", name: "بطاقة Google Play $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
-      { id: "card-google-25", name: "بطاقة Google Play $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
-      { id: "card-google-50", name: "بطاقة Google Play $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
-
-      { id: "card-psn-10", name: "بطاقة PlayStation $10", diamonds: 0, price: 11.90, category: "cards", type: "code_delivery" },
-      { id: "card-psn-25", name: "بطاقة PlayStation $25", diamonds: 0, price: 28.80, category: "cards", type: "code_delivery" },
-      { id: "card-psn-50", name: "بطاقة PlayStation $50", diamonds: 0, price: 56.50, category: "cards", type: "code_delivery" },
-      { id: "card-psn-100", name: "بطاقة PlayStation $100", diamonds: 0, price: 111.00, category: "cards", type: "code_delivery" },
-
-      { id: "card-xbox-10", name: "بطاقة Xbox $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
-      { id: "card-xbox-25", name: "بطاقة Xbox $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
-      { id: "card-xbox-50", name: "بطاقة Xbox $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
-
-      { id: "card-steam-5", name: "بطاقة Steam $5", diamonds: 0, price: 6.20, category: "cards", type: "code_delivery" },
-      { id: "card-steam-10", name: "بطاقة Steam $10", diamonds: 0, price: 11.90, category: "cards", type: "code_delivery" },
-      { id: "card-steam-20", name: "بطاقة Steam $20", diamonds: 0, price: 23.20, category: "cards", type: "code_delivery" },
-      { id: "card-steam-50", name: "بطاقة Steam $50", diamonds: 0, price: 56.50, category: "cards", type: "code_delivery" },
-
-      { id: "card-amazon-10", name: "بطاقة Amazon $10", diamonds: 0, price: 11.80, category: "cards", type: "code_delivery" },
-      { id: "card-amazon-25", name: "بطاقة Amazon $25", diamonds: 0, price: 28.50, category: "cards", type: "code_delivery" },
-      { id: "card-amazon-50", name: "بطاقة Amazon $50", diamonds: 0, price: 56.00, category: "cards", type: "code_delivery" },
-      { id: "card-netflix-25", name: "بطاقة Netflix $25", diamonds: 0, price: 28.90, category: "cards", type: "code_delivery" },
-      { id: "card-spotify-30", name: "بطاقة Spotify $30", diamonds: 0, price: 34.50, category: "cards", type: "code_delivery" }
-    ],
-    codes: {},
-    rate: Number(process.env.SYP_RATE) || 0, // ليرة لكل 1$ — يضبطه الأدمن
-    g2: { game: "", map: {} },
-    users: [],
-    depositRequests: [],
-    orders: []
-  };
+  return { rate: Number(process.env.SYP_RATE) || 0, users: [], depositRequests: [], orders: [] };
 }
 
 // ===== التخزين: Upstash Redis (دائم) — وملف db.json للتجربة على جهازك فقط =====
@@ -261,49 +127,30 @@ async function redis(command) {
 }
 
 function normalize(data) {
-  const base = defaultDb();
-  const upgrading = data.priceVersion !== PRICE_VERSION;
-  const prices = { ...(data.prices || {}) };
-  if (upgrading) for (const id of REPRICED_IDS) delete prices[id];
-  const allowedCats = new Set(base.categories.map((c) => c.id));
-  const savedPkgs = Array.isArray(data.packages)
-    ? data.packages.filter((p) => allowedCats.has(p.category || "games") && !(upgrading && OBSOLETE_IDS.includes(p.id)))
-    : [];
-  if (upgrading) {
-    for (const p of savedPkgs) {
-      if (REPRICED_IDS.includes(p.id)) p.price = base.packages.find((b) => b.id === p.id).price;
-    }
-  }
-  const existingIds = new Set(savedPkgs.map((p) => p.id));
-  // الباقات المحفوظة بدون game/category بتاخدها من الافتراضي، وبترتيب الافتراضي
-  const byId = new Map(savedPkgs.map((p) => [p.id, p]));
-  const baseIds = new Set(base.packages.map((p) => p.id));
-  const mergedPkgs = [
-    ...base.packages.map((p) => (existingIds.has(p.id) ? { ...p, ...byId.get(p.id) } : p)),
-    ...savedPkgs.filter((p) => !baseIds.has(p.id))
-  ];
-  const packages = mergedPkgs.map((p) => ({
-    ...p,
-    category: p.category || "games",
-    type: ["id_topup", "code_delivery", "manual"].includes(p.type) ? p.type : "id_topup",
-    price: Number(prices[p.id]) > 0 ? Number(prices[p.id]) : Number(p.price || 1)
-  }));
   return {
-    categories: (() => {
-      const allowed = new Set(base.categories.map((c) => c.id));
-      const list = Array.isArray(data.categories) ? data.categories.filter((c) => allowed.has(c.id)) : [];
-      return list.length === base.categories.length ? list : base.categories;
-    })(),
-    packages,
-    codes: data.codes && typeof data.codes === "object" ? data.codes : {},
-    prices,
-    priceVersion: PRICE_VERSION,
-    g2: { game: data.g2?.game || "", games: data.g2?.games || {}, names: data.g2?.names || {}, map: data.g2?.map || {}, vouchers: data.g2?.vouchers || {} },
-    rate: Number(data.rate) > 0 ? Number(data.rate) : base.rate,
+    manual: data.manual && typeof data.manual === "object" ? data.manual : {},
+    margin: Number(data.margin) >= 1 ? Number(data.margin) : DEFAULT_MARGIN,
+    hidden: data.hidden || {},
+    codes: data.codes || {}, // أكواد قديمة محفوظة، لا تحذف
+    rate: Number(data.rate) > 0 ? Number(data.rate) : defaultDb().rate,
     users: Array.isArray(data.users) ? data.users : [],
     depositRequests: Array.isArray(data.depositRequests) ? data.depositRequests : [],
     orders: Array.isArray(data.orders) ? data.orders : []
   };
+}
+
+// الكتالوج بينحفظ بمفتاح لحاله حتى ما تنكتب آلاف الباقات مع كل طلب
+const CATALOG_KEY = "mgstore:catalog";
+const CATALOG_PATH = path.join(__dirname, "catalog.json");
+async function loadCatalog() {
+  try {
+    const raw = UPSTASH_URL ? await redis(["GET", CATALOG_KEY]) : fs.existsSync(CATALOG_PATH) && fs.readFileSync(CATALOG_PATH, "utf8");
+    if (raw) setCatalog(JSON.parse(raw));
+  } catch (err) { console.error("catalog:", err.message); }
+}
+async function saveCatalog() {
+  if (UPSTASH_URL) await redis(["SET", CATALOG_KEY, JSON.stringify(cat)]);
+  else fs.writeFileSync(CATALOG_PATH, JSON.stringify(cat), "utf8");
 }
 
 function readFileDb() {
@@ -442,13 +289,18 @@ async function verifyGoogleCredential(credential) {
 }
 
 // ===== G2Bulk =====
-async function g2(pathname, { body, headers } = {}) {
+async function g2(pathname, { body, headers, tries = 0 } = {}) {
   const resp = await fetch(G2BULK_BASE_URL + pathname, {
     method: body ? "POST" : "GET",
     headers: { "Content-Type": "application/json", "X-API-Key": G2BULK_API_KEY, ...headers },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(20000)
   });
+  if (resp.status === 429 && tries < 4) {
+    const wait = Math.min(30, Number(resp.headers.get("retry-after")) || 2 ** tries);
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    return g2(pathname, { body, headers, tries: tries + 1 });
+  }
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok || json.success === false) {
     const e = new Error(String(json.message || json.detail?.message || `G2Bulk ${resp.status}`).slice(0, 200));
@@ -458,78 +310,87 @@ async function g2(pathname, { body, headers } = {}) {
   return json;
 }
 
-// كل لعبة بالموقع ترتبط بلعبتها فقط عند G2Bulk. الألعاب التي تحتاج Server ID تبقى يدوية
-const LINKABLE = { freefire: /free[\s_-]?fire/i, pubg: /pubg/i, codm: /codm|call[\s_-]?of[\s_-]?duty/i };
-const localGame = (pkg) => pkg.game || (String(pkg.id).startsWith("ff-") ? "freefire" : "");
-const fitsGame = (local, x) => LINKABLE[local].test(x.code + " " + (x.name || ""));
-function gameCode(db, pkg) {
-  const local = localGame(pkg);
-  const code = db.g2.games?.[local] || (local === "freefire" ? db.g2.game : "");
-  return code && LINKABLE[local]?.test(code + " " + (db.g2.names?.[local] || "")) ? code : "";
+// ===== المزامنة: سحب كل الألعاب والبطاقات من G2Bulk =====
+let syncing = null;
+let syncNotes = [];
+const SUPPORTED_FIELDS = /^(user_?id|player_?id|server_?id|server)$/i;
+function syncG2() {
+  if (!G2BULK_API_KEY) return Promise.resolve();
+  if (!syncing) syncing = doSync().catch((err) => { syncNotes = ["تعذرت المزامنة: " + err.message]; }).finally(() => { syncing = null; });
+  return syncing;
 }
 
-// ===== ربط تلقائي: منطقة الشرق الأوسط + مطابقة الباقات مع كتالوج G2Bulk =====
-// يعبّي الناقص فقط (ما بيمسح اختيارات الأدمن). الأكواد (بطاقات/اشتراكات) تبقى يدوية لأنها تختلف بالبلد والقيمة
-const ME_RE = /middle[\s_-]?east|mena|saudi|(^|[^a-z])(me|sa|ksa)([^a-z]|$)/i;
-function suggestCatalogue(p, list) {
-  if (p.id === "ff-week" || p.id === "ff-month") {
-    const re = p.id === "ff-week" ? /^weekly membership$/i : /^monthly membership$/i;
-    return list.find((c) => re.test(String(c.name).trim()))?.name;
+async function loadGame(game) {
+  const fields = (await g2("/v1/games/fields", { body: { game: game.code } })).info?.fields || [];
+  // ألعاب تطلب كلمة سر أو اسم شخصية ما منبيعها
+  if (/login/i.test(game.name) || fields.some((f) => !SUPPORTED_FIELDS.test(f))) return null;
+  const needsServer = fields.some((f) => /server/i.test(f));
+  let servers = null;
+  if (needsServer) {
+    try { servers = (await g2("/v1/games/servers", { body: { game: game.code } })).servers || null; }
+    catch (err) { if (![400, 403, 404].includes(err.code)) throw err; }
   }
-  const amount = p.diamonds || String(p.name).match(/^\d+/)?.[0];
-  return amount && list.find((c) => new RegExp(`^${amount}\\s*(UC|CP|Diamonds)?$`, "i").test(String(c.name).replace(/,/g, "").trim()))?.name;
+  const list = (await g2(`/v1/games/${encodeURIComponent(game.code)}/catalogue`)).catalogues || [];
+  const name = String(game.name || game.code).slice(0, 80);
+  return {
+    id: "g:" + game.code, kind: "topup", code: game.code, name, needsServer, servers,
+    section: AI_RE.test(name) ? "ai" : APP_GAME_RE.test(name) ? "apps" : "games",
+    image: game.image_url || null,
+    packages: list.filter((c) => Number(c.amount) > 0).map((c) => ({ id: `g:${game.code}:${c.name}`, ref: c.name, name: String(c.name), cost: Number(c.amount) }))
+  };
 }
-function pickMiddleEast(local, candidates) {
-  const me = candidates.filter((x) => ME_RE.test(`${x.code} ${x.name || ""}`));
-  if (me.length === 1) return me[0];
-  if (me.length > 1) return me.find((x) => /middle[\s_-]?east/i.test(`${x.code} ${x.name || ""}`)) || null;
-  // PUBG وCODM غالباً نسخة عالمية وحيدة. Free Fire لازم تكون ميدل ايست صريحة
-  return local !== "freefire" && candidates.length === 1 ? candidates[0] : null;
-}
-let autoLinking = false;
-async function autoLinkG2() {
-  const report = { games: {}, mapped: 0, skipped: [], notes: [] };
-  if (!G2BULK_API_KEY || autoLinking) return report;
-  autoLinking = true;
+
+async function doSync() {
+  const notes = [];
+  const previous = new Map(cat.groups.map((g) => [g.id, g]));
+  const groups = [];
+
   try {
-    const all = (await g2("/v1/games")).games || [];
-    const db0 = readDb();
-    const picks = {};
-    for (const local of Object.keys(LINKABLE)) {
-      let code = db0.g2.games?.[local] || (local === "freefire" ? db0.g2.game : "");
-      let found = code && all.find((x) => x.code === code && fitsGame(local, x));
-      if (!found) {
-        found = pickMiddleEast(local, all.filter((x) => fitsGame(local, x)));
-        if (!found) { report.notes.push(`${local}: ما لقيت لعبة ميدل ايست عند G2Bulk، اختارها يدوياً`); continue; }
-        const info = (await g2("/v1/games/fields", { body: { game: found.code } })).info;
-        if ((info?.fields || []).some((x) => /server|char/i.test(x))) { report.notes.push(`${found.name || found.code} تحتاج Server ID: تُركت يدوية`); continue; }
-      }
-      const catalogue = (await g2(`/v1/games/${encodeURIComponent(found.code)}/catalogue`)).catalogues || [];
-      picks[local] = { found, catalogue };
-      report.games[local] = found.code;
-    }
-    await commit((db) => {
-      for (const [local, { found, catalogue }] of Object.entries(picks)) {
-        db.g2.games = { ...(db.g2.games || {}), [local]: found.code };
-        db.g2.names = { ...(db.g2.names || {}), [local]: String(found.name || "").slice(0, 120) };
-        if (local === "freefire") db.g2.game = found.code;
-        for (const p of db.packages) {
-          if (p.type !== "id_topup" || localGame(p) !== local || db.g2.map[p.id]) continue;
-          const name = suggestCatalogue(p, catalogue);
-          if (!name) { report.skipped.push(`${p.name}: ما في باقة مطابقة`); continue; }
-          const cost = Number(catalogue.find((c) => c.name === name)?.amount);
-          if (cost > p.price) { report.skipped.push(`${p.name}: الكلفة $${cost.toFixed(2)} أعلى من سعر البيع $${Number(p.price).toFixed(2)}`); continue; }
-          db.g2.map[p.id] = name;
-          report.mapped++;
+    const games = (await g2("/v1/games")).games || [];
+    let next = 0, failed = 0, skipped = 0;
+    const worker = async () => {
+      while (next < games.length) {
+        const game = games[next++];
+        try {
+          const group = await loadGame(game);
+          if (group) groups.push(group); else skipped++;
+        } catch (err) {
+          failed++;
+          const old = previous.get("g:" + game.code); // نبقي النسخة السابقة
+          if (old) groups.push(old);
         }
       }
-    });
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (failed) notes.push(`${failed} لعبة تعذر تحديثها، جرّب المزامنة مرة ثانية`);
+    if (skipped) notes.push(`${skipped} لعبة تحتاج بيانات دخول أو اسم شخصية، ما انضافت`);
   } catch (err) {
-    report.notes.push("تعذر الربط التلقائي: " + err.message);
-  } finally {
-    autoLinking = false;
+    notes.push("تعذر جلب الألعاب: " + err.message);
+    groups.push(...cat.groups.filter((g) => g.kind === "topup"));
   }
-  return report;
+
+  try {
+    const products = (await g2("/v1/products")).products || [];
+    const cards = new Map();
+    for (const x of products) {
+      if (!(Number(x.unit_price) > 0)) continue;
+      const name = String(x.category_title || "بطاقات أخرى").slice(0, 80);
+      const id = "v:" + name;
+      if (!cards.has(id)) {
+        cards.set(id, { id, kind: "voucher", name, image: x.image_url || null, packages: [],
+          section: AI_RE.test(name) ? "ai" : APP_CARD_RE.test(name) ? "apps" : "cards" });
+      }
+      cards.get(id).packages.push({ id: "v:" + x.id, ref: x.id, name: String(x.title), cost: Number(x.unit_price), stock: Number(x.stock) });
+    }
+    for (const g of cards.values()) { g.packages.sort((a, b) => a.cost - b.cost); groups.push(g); }
+  } catch (err) {
+    notes.push("تعذر جلب البطاقات: " + err.message);
+    groups.push(...cat.groups.filter((g) => g.kind === "voucher"));
+  }
+
+  setCatalog({ groups, syncedAt: new Date().toISOString() });
+  await saveCatalog();
+  syncNotes = notes;
 }
 
 function refund(db, order) {
@@ -541,40 +402,36 @@ function refund(db, order) {
 
 async function sendToG2Bulk(order) {
   let result;
+  let posted = false;
   try {
     // لا ترسل طلباً كلفته أعلى من سعر البيع أو لا يمكن معرفة كلفته
     const list = (await g2(`/v1/games/${encodeURIComponent(order.g2.game)}/catalogue`)).catalogues || [];
     const cost = Number(list.find((c) => c.name === order.g2.catalogue)?.amount);
-    if (!(cost > 0)) throw new Error("لم يُرسل: الباقة غير موجودة عند G2Bulk");
-    if (cost >= Number(order.price)) throw new Error(`لم يُرسل: الكلفة $${cost} أعلى من أو تساوي سعر البيع، عدّل السعر`);
+    if (!(cost > 0)) throw new Error("الباقة غير متوفرة عند المورد");
+    if (cost >= Number(order.price)) throw new Error("سعر المورد تغير");
+    posted = true;
     const json = await g2(`/v1/games/${encodeURIComponent(order.g2.game)}/order`, {
-      body: { catalogue_name: order.g2.catalogue, player_id: order.playerId, remark: order.id },
+      body: { catalogue_name: order.g2.catalogue, player_id: order.playerId, server_id: order.serverId || undefined, remark: order.id },
       headers: { "X-Idempotency-Key": order.g2.key }
     });
     if (!json.order?.order_id) throw new Error("رد غير مفهوم من G2Bulk");
     result = { status: "processing", orderId: json.order.order_id };
   } catch (err) {
-    result = { status: "review", note: err.message };
+    // ما انشرى شي (قبل الإرسال أو رفض صريح) = استرجاع تلقائي. غير هيك (انقطاع) = مراجعة
+    const safe = !posted || [400, 401, 402, 403, 404, 422].includes(err.code);
+    result = safe ? { status: "refunded", note: "تعذر الشحن وتم استرجاع المبلغ: " + err.message } : { status: "review", note: err.message };
   }
   await commit((db) => {
     const o = db.orders.find((x) => x.id === order.id);
     if (!o || o.status !== "sending") return;
-    o.status = result.status;
+    if (result.status === "refunded") refund(db, o);
+    else o.status = result.status;
     if (result.orderId) o.g2.orderId = result.orderId;
     if (result.note) o.note = result.note;
   });
 }
 
 // ===== أكواد G2Bulk: لا يُشترى أي كود إلا بعد طلب زبون =====
-const voucherId = (db, pkg) => (G2BULK_API_KEY && pkg.type !== "id_topup" && db.g2.vouchers?.[pkg.id]) || null;
-const ownStock = (db, pkg) => (Array.isArray(db.codes?.[pkg.id]) ? db.codes[pkg.id].length : 0);
-
-function publicPackage(db, p) {
-  const stock = ownStock(db, p);
-  if (voucherId(db, p) && !(p.type === "code_delivery" && stock)) return { ...p, type: "code_delivery", auto: true, stockCount: 10 };
-  return { ...p, stockCount: stock };
-}
-
 async function finishVoucher(id, change) {
   await commit((db) => {
     const o = db.orders.find((x) => x.id === id);
@@ -591,7 +448,7 @@ async function buyVoucher(order) {
     return refundIt("تعذر الوصول للمورد وتم الاسترجاع");
   }
   // قبل الشراء: لا شيء انخصم من المورد، فالاسترجاع آمن
-  if (!(product?.stock >= 1)) return refundIt("الكود غير متوفر عند المورد وتم الاسترجاع");
+  if (!(product?.stock >= 1 || product?.stock === -1)) return refundIt("الكود غير متوفر عند المورد وتم الاسترجاع");
   if (!(Number(product.unit_price) > 0 && Number(product.unit_price) < Number(order.price))) return refundIt("سعر المورد تغير وتم الاسترجاع");
   try {
     const json = await g2(`/v1/products/${order.g2.productId}/purchase`, {
@@ -745,12 +602,9 @@ app.get("/api/bootstrap", (req, res) => {
 
   const hasQr = fs.existsSync(path.join(PUBLIC_DIR, "shamcash-qr.png"));
   res.json({
-    categories: db.categories,
-    packages: db.packages.map((p) => publicPackage(db, p)),
+    categories: SECTIONS,
+    groups: visibleGroups(db).map((g) => ({ id: g.id, section: g.section, name: g.name, image: g.image, count: g.packages.length })),
     user: safeUser(user),
-    customImages: fs.existsSync(path.join(PUBLIC_DIR, "img", "custom"))
-      ? fs.readdirSync(path.join(PUBLIC_DIR, "img", "custom")).filter((f) => f.endsWith(".jpg")).map((f) => f.slice(0, -4))
-      : [],
     payment: {
       method: "ShamCash",
       address: SHAMCASH_ADDRESS,
@@ -759,6 +613,25 @@ app.get("/api/bootstrap", (req, res) => {
     },
     myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 20),
     myOrders: db.orders.filter((o) => o.userId === user.id).slice(0, 20)
+  });
+});
+
+app.get("/api/packages", (req, res) => {
+  const db = readDb();
+  if (!userFromToken(db, (req.get("authorization") || "").replace(/^Bearer /, ""))) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
+  const group = visibleGroups(db).find((g) => g.id === req.query.group);
+  if (!group) return res.status(404).json({ error: "غير متوفر حالياً" });
+  res.json({
+    packages: group.packages.map((item) => ({
+      id: item.id,
+      name: item.name,
+      price: priceOf(db, item),
+      type: group.kind === "topup" ? "id_topup" : "code_delivery",
+      stockCount: group.kind === "voucher" ? (item.stock === -1 ? 10 : Math.max(0, Math.min(10, item.stock || 0))) : null,
+      serverNeeded: Boolean(group.needsServer),
+      servers: group.servers || null,
+      group: group.id
+    }))
   });
 });
 
@@ -800,86 +673,84 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
   res.json({ ok: true, request: item });
 }));
 
+// ألعاب الآيدي فيها أرقام فقط، والباقي ممكن يكون اسم مستخدم
+const NUMERIC_RE = /free ?fire|pubg mobile|mobile legends|genshin/i;
+const validPlayer = (group, id) => (NUMERIC_RE.test(group.name) ? /^\d{5,20}$/.test(id) : /^[^<>"'`&\\]{3,60}$/.test(id));
+
 app.post("/api/check-player", limit(120), route(async (req, res) => {
-  const { userId, playerId, packageId } = req.body || {};
+  const { userId, playerId, packageId, serverId } = req.body || {};
   const db = readDb();
   if (!userFromToken(db, userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
-  if (!/^\d{5,20}$/.test(String(playerId || ""))) throw new HttpError(400, "Player ID غير صحيح");
-  const pkg = db.packages.find((p) => p.id === packageId);
-  // ID لعبة أخرى لا يُفحص على لعبة G2Bulk المختارة
-  const code = gameCode(db, pkg || { game: "freefire" });
-  if (!code) return res.json({ ok: true, name: null });
+  const found = findItem(db, packageId);
+  if (!found || found.group.kind !== "topup") return res.json({ ok: true, name: null });
+  const id = String(playerId || "").trim();
+  if (!validPlayer(found.group, id)) throw new HttpError(400, "Player ID غير صحيح");
+  // الرفض القاطع فقط للألعاب المعروف أن فحصها موثوق
+  const strict = NUMERIC_RE.test(found.group.name);
   let result = null;
   try {
-    result = await g2("/v1/games/checkPlayerId", { body: { game: code, user_id: String(playerId) } });
+    result = await g2("/v1/games/checkPlayerId", { body: { game: found.group.code, user_id: id, server_id: clean(serverId, 40) || undefined } });
   } catch (err) {
-    if (err.code === 400) throw new HttpError(400, "Player ID غير موجود");
+    if (err.code === 400 && strict) throw new HttpError(400, "Player ID غير موجود");
     console.error("G2Bulk check:", err.message);
   }
-  if (result && result.valid !== "valid") throw new HttpError(400, "Player ID غير موجود");
+  if (result && result.valid !== "valid") {
+    if (strict) throw new HttpError(400, "Player ID غير موجود");
+    result = null;
+  }
   res.json({ ok: true, name: result?.name || null });
 }));
 
 app.post("/api/orders", limit(60), route(async (req, res) => {
-  const { userId, packageId, playerId, targetAccount, quantity, price } = req.body || {};
+  const { userId, packageId, playerId, serverId, quantity, price } = req.body || {};
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
 
-  const { orders, balance, deliveredCodes } = await commit((db) => {
+  const { orders, balance } = await commit((db) => {
     const user = userFromToken(db, userId);
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
-    const pkg = db.packages.find((p) => p.id === packageId);
-    if (!pkg) throw new HttpError(404, "الباقة غير موجودة");
-    if (Number(price) !== pkg.price) throw new HttpError(409, "تغير السعر، راجع السعر الجديد وأكد مرة ثانية");
+    const found = findItem(db, packageId);
+    if (!found) throw new HttpError(404, "الباقة غير متوفرة حالياً");
+    const { group, item } = found;
+    const unit = priceOf(db, item);
+    if (Number(price) !== unit) throw new HttpError(409, "تغير السعر، راجع السعر الجديد وأكد مرة ثانية");
 
-    const voucher = voucherId(db, pkg) && !(pkg.type === "code_delivery" && ownStock(db, pkg) >= qty) ? voucherId(db, pkg) : null;
+    const voucher = group.kind === "voucher";
     if (voucher && qty > 10) throw new HttpError(400, "الحد الأقصى 10 أكواد بالطلب");
-    const type = voucher ? "voucher" : pkg.type || "id_topup";
     let cleanPlayerId = "";
-    let cleanTarget = "";
-
-    if (type === "id_topup") {
+    let cleanServer = "";
+    if (!voucher) {
       cleanPlayerId = String(playerId || "").trim();
-      if (!/^\d{5,20}$/.test(cleanPlayerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً فقط");
-    } else if (type === "manual") {
-      cleanTarget = clean(targetAccount, 120);
-      if (!cleanTarget) throw new HttpError(400, "يرجى إدخال البريد الإلكتروني أو الحساب المطلوب تفعيله");
-    } else if (type === "code_delivery") {
-      const stock = Array.isArray(db.codes?.[pkg.id]) ? db.codes[pkg.id] : [];
-      if (stock.length < qty) {
-        throw new HttpError(400, `المخزون غير كافٍ. المتوفر حالياً: ${stock.length}`);
+      if (!validPlayer(group, cleanPlayerId)) throw new HttpError(400, "Player ID غير صحيح");
+      if (group.needsServer) {
+        cleanServer = clean(serverId, 40);
+        const valid = group.servers ? Object.values(group.servers).map(String).includes(cleanServer) : cleanServer.length > 0;
+        if (!valid) throw new HttpError(400, "يرجى إدخال السيرفر الصحيح");
       }
     }
 
     const current = Number(user.balance || 0);
-    const total = Number((pkg.price * qty).toFixed(2));
+    const total = Number((unit * qty).toFixed(2));
     if (current < total) {
       throw new HttpError(400, `رصيدك غير كافٍ (${current.toFixed(2)}). الإجمالي المطلوب ${total.toFixed(2)}. اشحن محفظتك عبر شام كاش أولاً.`);
     }
     user.balance = Number((current - total).toFixed(2));
 
-    let pulledCodes = [];
-    if (type === "code_delivery") {
-      pulledCodes = db.codes[pkg.id].splice(0, qty);
-    }
-
-    const code = gameCode(db, pkg);
-    const catalogue = type === "id_topup" && G2BULK_API_KEY && code && db.g2.map[pkg.id];
-    const created = Array.from({ length: qty }, (_, idx) => ({
+    const created = Array.from({ length: qty }, () => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
       playerId: cleanPlayerId,
-      targetAccount: cleanTarget,
-      deliveredCode: type === "code_delivery" ? pulledCodes[idx] : null,
-      packageId: pkg.id,
-      packageName: pkg.name,
+      serverId: cleanServer,
+      deliveredCode: null,
+      packageId: item.id,
+      packageName: `${item.name} — ${group.name}`,
       quantity: 1,
-      price: pkg.price,
-      status: type === "code_delivery" ? "done" : (catalogue || voucher ? "sending" : "paid_from_wallet"),
-      g2: voucher ? { productId: voucher, key: crypto.randomUUID() } : catalogue ? { game: code, catalogue, key: crypto.randomUUID() } : null,
+      price: unit,
+      status: "sending",
+      g2: voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
-    return { orders: created, balance: user.balance, deliveredCodes: pulledCodes };
+    return { orders: created, balance: user.balance };
   });
 
   if (orders[0].g2?.productId) {
@@ -890,34 +761,17 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     return res.json({ ok: true, balance: user.balance, order: now[0], deliveredCodes: now.map((o) => o.deliveredCode).filter(Boolean) });
   }
 
-  res.json({ ok: true, balance, order: orders[0], deliveredCodes });
+  res.json({ ok: true, balance, order: orders[0], deliveredCodes: [] });
 
-  for (const order of orders.filter((o) => o.g2)) {
+  for (const order of orders) {
     await sendToG2Bulk(order).catch((err) => console.error(err));
   }
 }));
 
-app.get("/api/admin/g2bulk", checkAdminPass, route(async (req, res) => {
-  const hasPick = Object.keys(LINKABLE).some((l) => req.query[l] !== undefined);
-  const auto = G2BULK_API_KEY && !hasPick ? await autoLinkG2() : null;
-  const db = readDb();
-  const out = { configured: Boolean(G2BULK_API_KEY), saved: db.g2, balance: null, games: {}, catalogues: {}, error: null, auto };
-  if (!out.configured) return res.json(out);
-  try {
-    out.balance = (await g2("/v1/getMe")).balance ?? null;
-    const all = (await g2("/v1/games")).games || [];
-    for (const local of Object.keys(LINKABLE)) {
-      out.games[local] = all.filter((x) => fitsGame(local, x)).map((x) => ({ code: x.code, name: x.name }));
-      const code = req.query[local] !== undefined ? String(req.query[local]) : db.g2.games?.[local] || (local === "freefire" ? db.g2.game : "");
-      if (out.games[local].some((x) => x.code === code)) {
-        out.catalogues[local] = (await g2(`/v1/games/${encodeURIComponent(code)}/catalogue`)).catalogues || [];
-      }
-    }
-  } catch (err) {
-    out.error = err.message;
-  }
-  res.json(out);
-}));
+app.post("/api/admin/sync", checkAdminPass, (req, res) => {
+  syncG2(); // بتشتغل بالخلفية لأنها ممكن تاخد دقايق
+  res.json({ ok: true });
+});
 
 app.post("/api/admin/check-id", checkAdminPass, route(async (req, res) => {
   const playerId = String(req.body?.playerId || "").trim();
@@ -940,146 +794,65 @@ app.post("/api/admin/check-id", checkAdminPass, route(async (req, res) => {
   res.json({ results });
 }));
 
-app.get("/api/admin/overview", checkAdminPass, (req, res) => {
+app.get("/api/admin/overview", checkAdminPass, route(async (req, res) => {
   const db = readDb();
+  let g2Balance = null;
+  if (G2BULK_API_KEY) g2Balance = await g2("/v1/getMe").then((r) => r.balance ?? null, () => null);
   res.json({
     users: db.users.map(safeUser),
     depositRequests: db.depositRequests,
     orders: db.orders,
-    categories: db.categories,
-    packages: db.packages.map((p) => ({
-      ...p,
-      stockCount: Array.isArray(db.codes?.[p.id]) ? db.codes[p.id].length : 0
-    })),
+    categories: SECTIONS,
+    groups: cat.groups.map((g) => ({ id: g.id, section: g.section, name: g.name, count: g.packages.length, hidden: !sellable(db, g).length })),
     rate: db.rate || null,
-    auto: Boolean(G2BULK_API_KEY && (db.g2.game || Object.values(db.g2.games || {}).some(Boolean)))
+    margin: db.margin,
+    configured: Boolean(G2BULK_API_KEY),
+    g2Balance,
+    syncedAt: cat.syncedAt,
+    syncing: Boolean(syncing),
+    syncNotes
+  });
+}));
+
+app.get("/api/admin/group", checkAdminPass, (req, res) => {
+  const db = readDb();
+  const group = cat.groups.find((g) => g.id === req.query.id);
+  if (!group) return res.status(404).json({ error: "غير موجود" });
+  res.json({
+    hidden: !sellable(db, group).length,
+    packages: group.packages.map((item) => ({
+      id: item.id, name: item.name, cost: item.cost, price: priceOf(db, item),
+      manual: Number(db.manual[item.id] || 0), stock: item.stock ?? null
+    }))
   });
 });
 
-app.get("/api/admin/vouchers", checkAdminPass, route(async (req, res) => {
-  const db = readDb();
-  if (!G2BULK_API_KEY) return res.json({ configured: false });
-  let list;
-  try { list = (await g2("/v1/products")).products || []; }
-  catch (err) { throw new HttpError(502, "G2Bulk: " + err.message); }
-  res.json({
-    configured: true,
-    saved: db.g2.vouchers || {},
-    products: list.map((x) => ({ id: x.id, title: x.title, category: x.category_title || "", price: Number(x.unit_price), stock: x.stock }))
-  });
-}));
-
-app.post("/api/admin/vouchers", checkAdminPass, route(async (req, res) => {
-  const map = req.body?.map || {};
-  await commit((db) => {
-    const out = {};
-    for (const p of db.packages) {
-      const id = Number(map[p.id]);
-      if (p.type !== "id_topup" && Number.isInteger(id) && id > 0) out[p.id] = id;
-    }
-    db.g2.vouchers = out;
-  });
+app.post("/api/admin/hide", checkAdminPass, route(async (req, res) => {
+  const { id, hidden } = req.body || {};
+  if (!cat.groups.some((g) => g.id === id)) throw new HttpError(404, "غير موجود");
+  await commit((db) => { db.hidden[id] = Boolean(hidden); }); // false = إظهار حتى لو مو مناسب تلقائياً
   res.json({ ok: true });
 }));
 
-// إضافة أو تحديث منتج/قسم/نوع تسليم
-app.post("/api/admin/catalog", checkAdminPass, route(async (req, res) => {
-  const { id, name, price, category, type, diamonds } = req.body || {};
-  const cleanName = clean(name, 80);
-  const numPrice = Number(Number(price).toFixed(2));
-  const allowedTypes = ["id_topup", "code_delivery", "manual"];
-  if (!cleanName) throw new HttpError(400, "اسم المنتج مطلوب");
-  if (!(numPrice > 0 && numPrice <= 10000)) throw new HttpError(400, "السعر غير صحيح");
-  if (!allowedTypes.includes(type)) throw new HttpError(400, "نوع التسليم غير صحيح");
-
-  const pkg = await commit((db) => {
-    const cleanCat = clean(category, 40) || "games";
-    const pkgId = clean(id, 60) || ("prd-" + Date.now());
-    let existing = db.packages.find((p) => p.id === pkgId);
-    if (existing) {
-      existing.name = cleanName;
-      existing.price = numPrice;
-      existing.category = cleanCat;
-      existing.type = type;
-      if (diamonds !== undefined) existing.diamonds = Number(diamonds) || 0;
-    } else {
-      existing = { id: pkgId, name: cleanName, diamonds: Number(diamonds) || 0, price: numPrice, category: cleanCat, type };
-      db.packages.push(existing);
-    }
-    db.prices[existing.id] = numPrice;
-    return existing;
-  });
-  res.json({ ok: true, product: pkg });
-}));
-
-// إضافة أكواد إلى مخزون منتج معيّن
-app.post("/api/admin/codes", checkAdminPass, route(async (req, res) => {
-  const { packageId, codesText } = req.body || {};
-  const lines = String(codesText || "")
-    .split(/\r?\n/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  if (!packageId || !lines.length) throw new HttpError(400, "أدخل الأكواد (كود في كل سطر)");
-
-  const count = await commit((db) => {
-    const pkg = db.packages.find((p) => p.id === packageId);
-    if (!pkg) throw new HttpError(404, "المنتج غير موجود");
-    if (!db.codes) db.codes = {};
-    if (!Array.isArray(db.codes[packageId])) db.codes[packageId] = [];
-    const existingSet = new Set(db.codes[packageId]);
-    for (const code of lines) {
-      if (!existingSet.has(code)) {
-        db.codes[packageId].push(code);
-        existingSet.add(code);
-      }
-    }
-    return db.codes[packageId].length;
-  });
-  res.json({ ok: true, stockCount: count });
-}));
-
 app.post("/api/admin/settings", checkAdminPass, route(async (req, res) => {
-  const { rate, prices, g2: link } = req.body || {};
+  const { rate, margin, manual } = req.body || {};
   const newRate = Number(rate);
+  const newMargin = Number(margin);
   if (!(newRate >= 1 && newRate <= 1e9)) throw new HttpError(400, "سعر الصرف غير صحيح");
-  // تحقق من الألعاب المختارة قبل الحفظ
-  let linked = null;
-  if (link) {
-    linked = { game: "", games: {}, names: {} };
-    const chosen = Object.entries(link.games || {}).filter(([local, code]) => LINKABLE[local] && code);
-    if (chosen.length) {
-      let all;
-      try { all = (await g2("/v1/games")).games || []; }
-      catch (err) { throw new HttpError(502, "G2Bulk: " + err.message); }
-      for (const [local, code] of chosen) {
-        const found = all.find((x) => x.code === code && fitsGame(local, x));
-        if (!found) throw new HttpError(400, "لعبة G2Bulk لا تطابق: " + local);
-        let info;
-        try { info = (await g2("/v1/games/fields", { body: { game: found.code } })).info; }
-        catch (err) { throw new HttpError(502, "G2Bulk: " + err.message); }
-        if ((info?.fields || []).some((x) => /server|char/i.test(x))) {
-          throw new HttpError(400, `${found.name || found.code} تحتاج Server ID والموقع لا يطلبه: اتركها يدوية`);
-        }
-        linked.games[local] = found.code;
-        linked.names[local] = String(found.name || "").slice(0, 120);
-      }
-      linked.game = linked.games.freefire || "";
-    }
-  }
+  if (!(newMargin >= 1 && newMargin <= 200)) throw new HttpError(400, "نسبة الربح لازم تكون بين 1 و200");
   await commit((db) => {
-    for (const p of db.packages) {
-      const price = Number(Number(prices?.[p.id]).toFixed(2));
-      if (!(price > 0 && price <= 10000)) throw new HttpError(400, "سعر غير صحيح: " + p.name);
-      p.price = price;
-      db.prices[p.id] = price;
+    // فقط المنتجات المرسلة، والفاضي يرجع للسعر التلقائي
+    for (const [id, raw] of Object.entries(manual || {})) {
+      const item = byId.get(id)?.item;
+      if (!item) continue;
+      if (raw === "" || raw === null) { delete db.manual[id]; continue; }
+      const price = Number(Number(raw).toFixed(2));
+      if (!(price > 0 && price <= 100000)) throw new HttpError(400, "سعر غير صحيح: " + item.name);
+      if (price <= item.cost) throw new HttpError(400, `${item.name}: السعر $${price} تحت الكلفة $${item.cost}`);
+      db.manual[id] = price;
     }
+    db.margin = newMargin;
     db.rate = newRate;
-    if (linked) {
-      db.g2 = { ...linked, map: {}, vouchers: db.g2.vouchers || {} };
-      for (const p of db.packages) {
-        if (link.map?.[p.id] && gameCode(db, p)) db.g2.map[p.id] = String(link.map[p.id]).slice(0, 120);
-      }
-    }
   });
   res.json({ ok: true });
 }));
@@ -1177,12 +950,14 @@ app.use((err, req, res, next) => {
 });
 
 loadDb()
+  .then(loadCatalog)
   .then(() => commit((db) => {
     for (const o of db.orders) if (o.status === "sending") { o.status = "review"; o.note = "توقف السيرفر أثناء الإرسال"; }
   }))
   .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
-  .then(() => app.listen(PORT, () => console.log(`M.G Store v8 running on http://localhost:${PORT}`)))
-  .then(() => autoLinkG2().then((r) => console.log("ربط تلقائي G2Bulk:", JSON.stringify(r))).catch((e) => console.error(e.message)))
+  .then(() => setInterval(() => syncG2().catch((e) => console.error(e.message)), Number(process.env.SYNC_MS) || 60 * 60 * 1000).unref())
+  .then(() => app.listen(PORT, () => console.log(`M.G Store v16 running on http://localhost:${PORT}`)))
+  .then(() => syncG2()?.then(() => console.log("مزامنة G2Bulk تمت", syncNotes.join(" | "))).catch((e) => console.error(e.message)))
   .catch((err) => {
     console.error(err.message);
     process.exit(1);

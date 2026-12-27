@@ -16,6 +16,8 @@
 .drawer svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .drawer .head{direction:ltr;font-weight:800;font-size:20px;padding:4px 6px 14px;margin-bottom:6px;border-bottom:1px solid var(--line)}.drawer .head b{color:var(--green)}
 .drawer #logout{margin-top:auto}
+.game-name{overflow-wrap:anywhere}
+.game-ico img,.pkg-thumb img{width:100%;height:100%;object-fit:cover}
 .flags{font-size:.85em;filter:drop-shadow(0 0 2px #fff)}
 </style>
 </head>
@@ -25,7 +27,7 @@
 <section class="auth" id="auth">
   <svg class="gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="#22c55e" d="M6 3h12l4 6-10 12L2 9z"/><path fill="#bbf7d0" d="M2 9h20L12 21z"/></svg>
   <div class="logo">M.G <b>Store</b> <span class="flags">🏴🏴</span></div>
-  <p class="muted">ألعاب • تطبيقات • أدوات ذكاء اصطناعي • بطاقات رقمية</p>
+  <p class="muted">ألعاب • تطبيقات • ذكاء اصطناعي • بطاقات رقمية</p>
   <form class="card" id="authForm">
     <div class="tabs">
       <button type="button" class="on" id="tabLogin">تسجيل الدخول</button>
@@ -61,7 +63,7 @@
       </div>
 
       <div class="card" style="padding:10px 12px">
-        <input class="input" id="searchInput" placeholder="بحث عن لعبة، تطبيق، أداة ذكاء اصطناعي..." style="margin:0">
+        <input class="input" id="searchInput" placeholder="اكتب اسم اللعبة أو البطاقة واضغط Enter" style="margin:0">
       </div>
 
       <div class="card">
@@ -73,7 +75,7 @@
     <div data-view="games" hidden>
       <div class="page-head">
         <button type="button" class="btn ghost" id="backFromGames">← رجوع</button>
-        <h1>قسم الألعاب</h1>
+        <h1 id="groupsTitle">المنتجات</h1>
       </div>
       <div class="game-grid" id="gamesList"></div>
     </div>
@@ -93,10 +95,9 @@
         <h2><span class="num">2</span>بيانات التسليم</h2>
         <div id="idFields" hidden>
           <input class="input" id="playerId" inputmode="numeric" placeholder="أدخل Player ID / UID">
+          <select class="input" id="serverSelect" aria-label="السيرفر" hidden></select>
+          <input class="input" id="serverInput" inputmode="numeric" placeholder="رقم السيرفر (Zone ID)" hidden>
           <p class="status" id="playerName" aria-live="polite" hidden></p>
-        </div>
-        <div id="manualFields" hidden>
-          <input class="input" id="targetAccount" placeholder="البريد الإلكتروني أو اسم المستخدم المطلوب تفعيله">
         </div>
         <p class="muted" id="deliveryHint" style="margin:0"></p>
       </div>
@@ -137,29 +138,13 @@ const KEY = "mg_token";
 let state = null, currentCat = null, currentGame = null, selected = null, qty = 1, register = false;
 let checked = null, checkTimer;
 
-const GAMES_META = [
-  { id: "freefire", name: "Free Fire", icon: "🔥", color: "#f97316" },
-  { id: "pubg", name: "PUBG Mobile", icon: "🎯", color: "#eab308" },
-  { id: "mlbb", name: "Mobile Legends", icon: "⚔️", color: "#38bdf8" },
-  { id: "codm", name: "COD Mobile", icon: "🪖", color: "#22c55e" },
-  { id: "roblox", name: "Roblox", icon: "🧱", color: "#f43f5e" },
-  { id: "efootball", name: "eFootball", icon: "⚽", color: "#a78bfa" },
-  { id: "genshin", name: "Genshin Impact", icon: "✨", color: "#60a5fa" },
-  { id: "valorant", name: "Valorant", icon: "🔫", color: "#fb7185" },
-  { id: "fortnite", name: "Fortnite", icon: "⚡", color: "#c084fc" },
-  { id: "brawlstars", name: "Brawl Stars", icon: "💥", color: "#facc15" },
-  { id: "coc", name: "Clash of Clans", icon: "🏰", color: "#fb923c" },
-  { id: "fcmobile", name: "FC Mobile", icon: "🏟️", color: "#34d399" }
-];
-
 const syp = (usd) => state?.payment?.rate ? Math.ceil(usd * state.payment.rate - 1e-6).toLocaleString("en-US") + " ل.س" : "";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
-// الصور من /img — ولو حطيت صورتك بـ /img/custom/<الاسم>.jpg بتظهر بدالها
-const CUSTOM = new Set();
+// صورة G2Bulk إن وجدت، وإلا صورة القسم
 function mediaHtml(src, art, label) {
   const fallback = `/img/${art}.svg`;
-  return `<img src="${esc(src || (CUSTOM.has(art) ? `/img/custom/${art}.jpg` : fallback))}" data-fallback="${fallback}" alt="${esc(label || "")}" loading="lazy">`;
+  return `<img src="${esc(src || fallback)}" data-fallback="${fallback}" alt="${esc(label || "")}" loading="lazy" referrerpolicy="no-referrer">`;
 }
 document.addEventListener("error", (e) => {
   const img = e.target;
@@ -193,55 +178,63 @@ function page(name) {
 function menu(open) { $("drawer").classList.toggle("open", open); $("shade").hidden = !open; }
 function logout() { localStorage.removeItem(KEY); location.reload(); }
 
+const ART = { freefire: /free ?fire/i, pubg: /pubg/i, mlbb: /mobile legends/i, genshin: /genshin/i, roblox: /roblox/i, valorant: /valorant/i };
+const artOf = (g) => Object.keys(ART).find((k) => ART[k].test(g.name)) || g.section;
+let packages = [], currentGroup = null;
+
 function renderCategories() {
-  const cats = state.categories || [];
-  $("categories").innerHTML = cats.map((c) => {
-    const count = (state.packages || []).filter((p) => (p.category || "games") === c.id).length;
+  const groups = state.groups || [];
+  $("categories").innerHTML = state.categories.map((c) => {
+    const count = groups.filter((g) => g.section === c.id).length;
+    if (!count) return "";
     return `<button type="button" class="cat-card" data-cat="${esc(c.id)}">
-      <div class="cat-ico">
-        ${mediaHtml(c.image, c.id, c.name)}
-      </div>
+      <div class="cat-ico">${mediaHtml("", c.id, c.name)}</div>
       <div class="cat-title">${esc(c.name)}</div>
-      <div class="cat-sub">${count} باقة</div>
+      <div class="cat-sub">${count} منتج</div>
     </button>`;
-  }).join("");
+  }).join("") || '<p class="muted" style="grid-column:1/-1">المتجر قيد التحديث، ارجع بعد قليل.</p>';
 }
 
-function openGamesPage() {
-  currentCat = "games";
-  $("gamesList").innerHTML = GAMES_META.map((g) => {
-    const count = (state.packages || []).filter((p) => p.category === "games" && (p.game || "freefire") === g.id).length;
-    return `<button type="button" class="game-card" data-game="${esc(g.id)}">
-      <div class="game-ico">${mediaHtml("", g.id, g.name)}</div>
+function showGroups(title, list) {
+  $("groupsTitle").textContent = title;
+  $("gamesList").innerHTML = list.map((g) => `<button type="button" class="game-card" data-group="${esc(g.id)}">
+      <div class="game-ico">${mediaHtml(g.image, artOf(g), g.name)}</div>
       <div class="game-name">${esc(g.name)}</div>
-      <div class="cat-sub">${count} باقة</div>
-    </button>`;
-  }).join("");
+      <div class="cat-sub">${Number(g.count)} باقة</div>
+    </button>`).join("") || '<p class="muted" style="grid-column:1/-1">ما في نتائج.</p>';
   page("games");
 }
 
-function openCatalogPage(title, filterFn) {
-  const items = (state.packages || []).filter(filterFn);
-  $("catalogTitle").textContent = title;
-  if (!items.length) {
-    $("packages").innerHTML = '<p class="muted" style="grid-column:1/-1">لا توجد باقات متاحة حالياً.</p>';
-    selected = null;
-  } else {
-    selected = items[0].id;
-    $("packages").innerHTML = items.map((p) => {
-      const typeBadge = p.type === "code_delivery"
-        ? (p.auto ? "كود فوري" : Number(p.stockCount) > 0 ? `كود فوري (${Number(p.stockCount)} متوفر)` : "غير متوفر حالياً")
-        : p.type === "manual" ? "تسليم يدوي" : "شحن مباشر ID";
-      const art = p.category === "games" ? p.game || "freefire" : p.category;
-      return `<button type="button" class="pkg ${p.type === "manual" ? "wide" : ""}" data-id="${esc(p.id)}">
-        <div class="pkg-thumb">${mediaHtml(p.image, art, p.name)}</div>
-        <div>${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)} · ${typeBadge}</small></div>
-      </button>`;
-    }).join("");
-  }
-  qty = 1;
-  update();
-  page("catalog");
+function renderPackages() {
+  const g = currentGroup;
+  $("packages").innerHTML = packages.map((p) => {
+    const badge = p.type === "code_delivery" ? (p.stockCount > 0 ? "كود فوري" : "غير متوفر حالياً") : "شحن مباشر";
+    return `<button type="button" class="pkg" data-id="${esc(p.id)}">
+      <div class="pkg-thumb">${mediaHtml(g.image, artOf(g), p.name)}</div>
+      <div>${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)} · ${badge}</small></div>
+    </button>`;
+  }).join("") || '<p class="muted" style="grid-column:1/-1">لا توجد باقات متاحة حالياً.</p>';
+}
+
+async function fetchPackages() {
+  const id = currentGroup.id;
+  const res = await api("/api/packages?group=" + encodeURIComponent(id));
+  if (currentGroup.id !== id) return false;
+  packages = res.packages;
+  if (!packages.some((p) => p.id === selected)) selected = packages[0]?.id || null;
+  renderPackages(); update();
+  return true;
+}
+
+async function openGroup(id) {
+  currentGroup = state.groups.find((g) => g.id === id);
+  if (!currentGroup) return;
+  $("catalogTitle").textContent = currentGroup.name;
+  packages = []; selected = null; qty = 1; checked = null;
+  $("playerId").value = ""; $("serverInput").value = ""; $("serverSelect").dataset.game = ""; showPlayer("");
+  $("packages").innerHTML = '<p class="muted" style="grid-column:1/-1">جاري التحميل...</p>';
+  update(); page("catalog");
+  try { await fetchPackages(); } catch (e) { toast(e.message); }
 }
 
 async function load() {
@@ -254,7 +247,6 @@ async function load() {
   $("rate").textContent = state.payment.rate ? `سعر الصرف: 1$ = ${state.payment.rate} ليرة` : "الإيداع متوقف مؤقتاً";
   $("deposit").disabled = !state.payment.rate;
 
-  CUSTOM.clear(); (state.customImages || []).forEach((n) => CUSTOM.add(n));
   renderCategories();
 
   const orderStatus = { done: "تم التسليم", refunded: "مسترجع", processing: "قيد التنفيذ", review: "قيد المراجعة", paid_from_wallet: "بانتظار التفعيل" };
@@ -273,7 +265,7 @@ async function load() {
 }
 
 function update() {
-  const p = (state.packages || []).find((x) => x.id === selected);
+  const p = packages.find((x) => x.id === selected);
   if (!p) {
     $("deliveryCard").hidden = true;
     $("total").textContent = "$0.00";
@@ -283,16 +275,25 @@ function update() {
   $("deliveryCard").hidden = false;
   document.querySelectorAll(".pkg").forEach((b) => b.classList.toggle("on", b.dataset.id === selected));
 
-  const type = p.type || "id_topup";
-  $("idFields").hidden = type !== "id_topup";
-  $("manualFields").hidden = type !== "manual";
+  const type = p.type;
+  $("deliveryCard").hidden = type !== "id_topup";
+  $("idFields").hidden = false;
+  $("playerId").inputMode = /free ?fire|pubg mobile|mobile legends|genshin/i.test(currentGroup.name) ? "numeric" : "text";
+  const list = p.serverNeeded && p.servers;
+  $("serverSelect").hidden = !list;
+  $("serverInput").hidden = !p.serverNeeded || Boolean(list);
+  if (list && $("serverSelect").dataset.game !== p.group) {
+    $("serverSelect").dataset.game = p.group;
+    $("serverSelect").innerHTML = '<option value="">اختر السيرفر</option>' + Object.entries(list).map(([name, value]) => `<option value="${esc(value)}">${esc(name)}</option>`).join("");
+  }
   $("deliveryHint").textContent = type === "code_delivery"
     ? "سيصلك الكود فوراً في صفحة (طلباتي) بعد تأكيد الشراء."
     : type === "manual"
-      ? "سيتم تفعيل الطلب يدوياً من الإدارة وإشعارك في (طلباتي)."
+      ? (p.game === "efootball" ? "تنفيذ يدوي: اكتب رقم هاتفك للتواصل معك. لا تكتب كلمة سر حسابك هنا." : "سيتم تفعيل الطلب يدوياً من الإدارة وإشعارك في (طلباتي).")
       : "شحن مباشر عبر Player ID.";
 
   const maxQty = type === "code_delivery" ? Math.max(1, Number(p.stockCount || 1)) : 50;
+  $("buy").disabled = type === "code_delivery" && !(p.stockCount > 0);
   if (qty > maxQty) qty = maxQty;
   $("qty").textContent = qty;
   $("total").textContent = "$" + (p.price * qty).toFixed(2);
@@ -325,32 +326,22 @@ document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => { page
 $("categories").onclick = (e) => {
   const card = e.target.closest(".cat-card");
   if (!card) return;
-  const catId = card.dataset.cat;
-  if (catId === "games") return openGamesPage();
-  currentGame = null;
-  currentCat = catId;
-  const catObj = (state.categories || []).find((c) => c.id === catId);
-  openCatalogPage(catObj?.name || "المنتجات", (p) => (p.category || "games") === catId);
+  const c = state.categories.find((x) => x.id === card.dataset.cat);
+  showGroups(c.name, state.groups.filter((g) => g.section === c.id));
 };
-
 $("gamesList").onclick = (e) => {
   const card = e.target.closest(".game-card");
-  if (!card) return;
-  const gId = card.dataset.game;
-  currentGame = gId;
-  const gObj = GAMES_META.find((g) => g.id === gId);
-  openCatalogPage(gObj?.name || "الألعاب", (p) => p.category === "games" && (p.game || "freefire") === gId);
+  if (card) openGroup(card.dataset.group);
 };
-
 $("backFromGames").onclick = () => page("shop");
-$("backFromCatalog").onclick = () => page(currentCat === "games" && currentGame ? "games" : "shop");
+$("backFromCatalog").onclick = () => page("games");
 
 $("searchInput").onkeydown = (e) => {
   if (e.key !== "Enter") return;
   const q = $("searchInput").value.trim().toLowerCase();
   if (!q) return;
-  currentCat = null; currentGame = null;
-  openCatalogPage("بحث: " + $("searchInput").value.trim(), (p) => (p.name + " " + (p.game || "") + " " + (p.category || "")).toLowerCase().includes(q));
+  const words = q.replace(/\s+/g, "");
+  showGroups("بحث: " + $("searchInput").value.trim(), state.groups.filter((g) => g.name.toLowerCase().replace(/\s+/g, "").includes(words)));
 };
 
 $("packages").onclick = (e) => { const b = e.target.closest(".pkg"); if (b) { selected = b.dataset.id; qty = 1; navigator.vibrate?.(15); update(); } };
@@ -361,7 +352,7 @@ $("amount").oninput = () => {
 };
 $("minus").onclick = () => { qty = Math.max(1, qty - 1); update(); };
 $("plus").onclick = () => {
-  const p = state.packages.find((x) => x.id === selected);
+  const p = packages.find((x) => x.id === selected);
   const maxQty = p?.type === "code_delivery" ? Math.max(1, Number(p.stockCount || 1)) : 50;
   qty = Math.min(maxQty, qty + 1);
   update();
@@ -371,12 +362,19 @@ $("copy").onclick = () => navigator.clipboard.writeText(state.payment.address).t
 const readPlayerId = () => $("playerId").value.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632);
 function showPlayer(text, kind) { $("playerName").textContent = text; $("playerName").className = "status " + (kind || ""); $("playerName").hidden = !text; }
 
+function readServer() {
+  if (!$("serverSelect").hidden) return $("serverSelect").value;
+  return $("serverInput").hidden ? "" : $("serverInput").value.trim().replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632);
+}
+const serverMissing = () => (!$("serverSelect").hidden || !$("serverInput").hidden) && !readServer();
+
 async function checkPlayer(playerId) {
-  const packageId = selected, key = packageId + ":" + playerId;
+  const serverId = readServer();
+  const packageId = selected, key = packageId + ":" + playerId + ":" + serverId;
   if (checked?.key === key) return checked;
   showPlayer("جاري التحقق...", "wait");
   try {
-    const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId, packageId });
+    const player = await api("/api/check-player", { userId: localStorage.getItem(KEY), playerId, packageId, serverId });
     const result = { key, name: player.name };
     if (readPlayerId() === playerId) {
       checked = result;
@@ -391,32 +389,28 @@ async function checkPlayer(playerId) {
 $("playerId").oninput = () => {
   clearTimeout(checkTimer); showPlayer("");
   const playerId = readPlayerId();
-  if (/^\d{8,20}$/.test(playerId)) checkTimer = setTimeout(() => checkPlayer(playerId).catch(() => {}), 900);
+  if (playerId.length >= 5 && !serverMissing()) checkTimer = setTimeout(() => checkPlayer(playerId).catch(() => {}), 900);
 };
 
-$("buy").onclick = () => run($("buy"), async () => {
-  const p = state.packages.find((x) => x.id === selected);
-  if (!p) return toast("اختر منتجاً أولاً");
-  const type = p.type || "id_topup";
-  let playerId = "";
-  let targetAccount = "";
+$("serverSelect").onchange = $("serverInput").oninput = () => $("playerId").oninput();
 
-  if (type === "id_topup") {
+$("buy").onclick = () => run($("buy"), async () => {
+  const p = packages.find((x) => x.id === selected);
+  if (!p) return toast("اختر منتجاً أولاً");
+  let playerId = "", serverId = "";
+
+  if (p.type === "id_topup") {
     playerId = readPlayerId();
-    if (!/^\d{5,20}$/.test(playerId)) return toast("أدخل Player ID صحيح (أرقام فقط)");
+    if (playerId.length < 3) return toast("أدخل Player ID صحيح");
+    if (serverMissing()) return toast("حدد السيرفر");
+    serverId = readServer();
     clearTimeout(checkTimer);
     const player = await checkPlayer(playerId);
-    if (!confirm(`تأكيد الشحن إلى ${player.name ? player.name + " — " : ""}ID: ${playerId} بمبلغ ${$("total").textContent}؟`)) return;
-  } else if (type === "manual") {
-    targetAccount = $("targetAccount").value.trim();
-    if (!targetAccount) return toast("أدخل البريد الإلكتروني أو الحساب المطلوب تفعيله");
-    if (!confirm(`تأكيد طلب (${p.name}) للحساب ${targetAccount} بمبلغ ${$("total").textContent}؟`)) return;
-  } else {
-    if (!confirm(`تأكيد شراء (${p.name} × ${qty}) بمبلغ ${$("total").textContent}؟`)) return;
-  }
+    if (!confirm(`تأكيد شحن ${p.name} إلى ${player.name ? player.name + " — " : ""}ID: ${playerId} بمبلغ ${$("total").textContent}؟`)) return;
+  } else if (!confirm(`تأكيد شراء (${p.name} × ${qty}) بمبلغ ${$("total").textContent}؟ تأكد من البلد المكتوب على البطاقة.`)) return;
 
   try {
-    const res = await api("/api/orders", { userId: localStorage.getItem(KEY), packageId: p.id, playerId, targetAccount, quantity: qty, price: p.price });
+    const res = await api("/api/orders", { userId: localStorage.getItem(KEY), packageId: p.id, playerId, serverId, quantity: qty, price: p.price });
     qty = 1;
     await load();
     if (res.deliveredCodes?.length) {
@@ -426,7 +420,7 @@ $("buy").onclick = () => run($("buy"), async () => {
       toast("تم استلام طلبك");
     }
   } catch (e) {
-    if (e.status === 409) await load();
+    if (e.status === 409) { await load(); await fetchPackages(); }
     throw e;
   }
 });
