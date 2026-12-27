@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M.G Store 🏴🏴 — متجر رقمي</title>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=10">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css?v=12">
 <style>
 .pkg small{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .bar .muted{white-space:pre-line;line-height:1.45}
@@ -14,7 +14,7 @@
 .drawer button.on{border-color:var(--c)}
 .drawer i{width:38px;height:38px;flex:none;border-radius:11px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
 .drawer svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.drawer .head{direction:ltr;font-weight:800;font-size:20px;padding:4px 6px 14px;margin-bottom:6px;border-bottom:1px solid var(--line)}.drawer .head b{color:var(--green)}
+.drawer .head{direction:ltr;font-weight:800;font-size:20px;padding:4px 6px 14px;margin-bottom:6px;border-bottom:1px solid var(--line)}.drawer .head b{color:var(--accent)}
 .drawer #logout{margin-top:auto}
 .game-name{overflow-wrap:anywhere}
 .game-ico img,.pkg-thumb img{width:100%;height:100%;object-fit:cover}
@@ -53,7 +53,7 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 <div id="app" hidden>
   <header class="top">
     <div class="side"><button class="icon" id="menuBtn" aria-label="القائمة">☰</button><div class="logo">M.G <b>Store</b> <span class="flags">🏴🏴</span></div></div>
-    <button class="chip" id="wallet" aria-label="رصيدك، اضغط للشحن"><small>رصيدك +</small><span dir="ltr">$<span id="balance">0.00</span></span></button>
+    <button class="chip" id="wallet" aria-label="رصيدك، اضغط للشحن"><span dir="ltr">$<span id="balance">0.00</span></span><i>+</i></button>
   </header>
   <div class="shade" id="shade" hidden></div>
   <nav class="drawer" id="drawer">
@@ -67,15 +67,11 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 
   <main class="wrap">
     <div data-view="shop">
-      <div class="card hero">
-        <svg class="gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="#22c55e" d="M6 3h12l4 6-10 12L2 9z"/><path fill="#bbf7d0" d="M2 9h20L12 21z"/></svg>
-        <div><h1>M.G Store الرقمي</h1><p id="hello"></p></div>
-      </div>
-
-      <div class="card" style="padding:10px 12px"><input class="input" id="searchInput" type="search" placeholder="🔎 دوّر على لعبة أو تطبيق أو بطاقة" style="margin:0"></div>
-      <div id="home">
-        <div class="card"><h2>الأقسام</h2><div class="cat-grid" id="categories"></div></div>
-      </div>
+      <div class="banner"><h1>M.G Store</h1><p>ألعاب • تطبيقات • ذكاء اصطناعي • بطاقات رقمية</p></div>
+      <div class="notice" id="hello"></div>
+      <a class="tg" id="tgLink" target="_blank" rel="noopener" hidden>الشراء عبر تلغرام <span>ربط</span></a>
+      <div class="search-wrap"><input class="input" id="searchInput" type="search" placeholder="بحث"></div>
+      <div id="home"><div class="cat-grid" id="categories"></div></div>
       <div class="game-grid" id="results" hidden></div>
     </div>
 
@@ -128,6 +124,15 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
     <div data-view="deposits" hidden><div class="card"><h2>طلبات الإيداع</h2><div id="deposits"></div></div></div>
   </main>
 
+  <nav class="dock">
+    <button type="button" data-page="shop" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>الرئيسية</button>
+    <button type="button" data-page="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17v13H3zM3 7l13-4v4M15 13h2"/></svg>المحفظة</button>
+    <button type="button" data-page="deposits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 2"/></svg>الإيداعات</button>
+    <button type="button" data-page="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h3l3 11h9l3-8H7M10 20h.01M17 20h.01"/></svg>طلباتي</button>
+    <button type="button" id="dockSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14M20 20l-4-4"/></svg>بحث</button>
+  </nav>
+  <a class="support" id="supportLink" target="_blank" rel="noopener" aria-label="الدعم" hidden>🎧</a>
+
   <div class="card sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
     <h2 id="sheetTitle">تأكيد الطلب</h2>
     <dl id="sheetBody"></dl>
@@ -138,6 +143,9 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 <script>
 const $ = (id) => document.getElementById(id);
 const KEY = "mg_token";
+// حط روابطك هون، وإذا تركتها فاضية ما بيظهر الزر
+const TELEGRAM_URL = "";
+const SUPPORT_URL = "";
 let state = null, currentCat = null, currentGame = null, selected = null, qty = 1, register = false;
 let checked = null, checkTimer;
 
@@ -212,20 +220,23 @@ function ask(rows, okText) {
 }
 
 const ART = { freefire: /free ?fire/i, pubg: /pubg/i, mlbb: /mobile legends/i, genshin: /genshin/i, roblox: /roblox/i, valorant: /valorant/i };
-const artOf = (g) => Object.keys(ART).find((k) => ART[k].test(g.name)) || g.section;
+const kindOf = (name) => Object.keys(ART).find((k) => ART[k].test(name));
+const artOf = (g) => kindOf(g.name) || g.section;
+// فري فاير وببجي أول شي
+const rank = (g) => ({ freefire: 0, pubg: 1 })[kindOf(g.name)] ?? 2;
+const sorted = (list) => [...list].sort((a, b) => rank(a) - rank(b));
 let packages = [], currentGroup = null;
 
 const tile = (g) => `<button type="button" class="game-card" data-group="${esc(g.id)}">
     <div class="game-ico">${mediaHtml(g.image, artOf(g), g.name)}</div>
     <div class="game-name">${esc(g.name)}</div>
-    <div class="cat-sub">${Number(g.count)} باقة</div>
   </button>`;
 
 function renderShop() {
   const groups = state.groups || [];
   $("categories").innerHTML = state.categories.map((c) => {
     const count = groups.filter((g) => g.section === c.id).length;
-    return count ? `<button type="button" class="cat-card" data-cat="${esc(c.id)}"><div class="cat-ico">${mediaHtml("", c.id, c.name)}</div><div class="cat-title">${esc(c.name)}</div><div class="cat-sub">${count} منتج</div></button>` : "";
+    return count ? `<button type="button" class="cat-card" data-cat="${esc(c.id)}"><div class="cat-ico">${mediaHtml("", c.id, c.name)}</div><div class="cat-title">${esc(c.name)}</div></button>` : "";
   }).join("");
   search();
 }
@@ -239,7 +250,7 @@ function search() {
   if (!q) return;
   q = q.replace(/[إأآ]/g, "ا");
   for (const [ar, en] of Object.entries(ALIASES)) if (q.includes(ar)) q = en;
-  $("results").innerHTML = state.groups.filter((g) => squash(g.name).includes(squash(q))).map(tile).join("") || '<p class="muted">ما في نتائج.</p>';
+  $("results").innerHTML = sorted(state.groups.filter((g) => squash(g.name).includes(squash(q)))).map(tile).join("") || '<p class="muted">ما في نتائج.</p>';
 }
 
 function renderPackages() {
@@ -280,7 +291,7 @@ async function load() {
   catch (e) { if (e.status === 401) return logout(); return toast(e.message); }
   $("auth").hidden = true; $("app").hidden = false;
   $("balance").textContent = Number(state.user.balance).toFixed(2);
-  $("hello").textContent = "أهلاً " + state.user.name;
+  $("hello").textContent = "أهلاً " + state.user.name + "، نورت المتجر";
   $("address").textContent = state.payment.address;
   $("rate").textContent = state.payment.rate ? `سعر الصرف: 1$ = ${state.payment.rate.toLocaleString("en-US")} ليرة` : "الإيداع متوقف مؤقتاً";
   $("deposit").disabled = !state.payment.rate;
@@ -314,7 +325,7 @@ function update() {
   const topup = packages[0]?.type === "id_topup";
   $("deliveryCard").hidden = !topup;
   $("qtyCard").hidden = !p;
-  $("deliveryHint").textContent = !packages.length ? "" : topup ? "الشحن مباشر على الـ ID. ما منطلب كلمة سر حسابك أبداً." : "الكود بيوصلك بصفحة (طلباتي) بعد تأكيد الشراء.";
+  $("deliveryHint").textContent = !packages.length ? "" : topup ? "الشحن مباشر على الـ ID." : "الكود بيوصلك بصفحة (طلباتي) بعد تأكيد الشراء.";
   const first = packages[0];
   if (topup) {
     $("playerId").inputMode = /free ?fire|pubg mobile|mobile legends|genshin/i.test(currentGroup.name) ? "numeric" : "text";
@@ -381,7 +392,7 @@ $("app").addEventListener("click", (e) => {
   if (!cat) return;
   const c = state.categories.find((x) => x.id === cat.dataset.cat);
   $("groupsTitle").textContent = c.name;
-  $("gamesList").innerHTML = state.groups.filter((g) => g.section === c.id).map(tile).join("");
+  $("gamesList").innerHTML = sorted(state.groups.filter((g) => g.section === c.id)).map(tile).join("");
   page("games");
 });
 $("searchInput").oninput = search;
@@ -479,6 +490,8 @@ $("deposit").onclick = () => run($("deposit"), async () => {
   $("amount").value = $("txRef").value = ""; $("converted").textContent = "";
   await load(); page("deposits"); toast("تم إرسال الطلب");
 });
+for (const [id, url] of [["tgLink", TELEGRAM_URL], ["supportLink", SUPPORT_URL]]) if (url) { $(id).href = url; $(id).hidden = false; }
+$("dockSearch").onclick = () => { page("shop"); $("searchInput").focus(); $("searchInput").scrollIntoView({ block: "center" }); };
 history.replaceState({ page: "shop" }, "");
 if (localStorage.getItem(KEY)) load();
 </script>
