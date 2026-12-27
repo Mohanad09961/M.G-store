@@ -1,77 +1,239 @@
-:root{--bg:#000;--card:#101010;--card2:#1b1b1b;--line:#272727;--text:#fff;--muted:#a3a3a3;--green:#22c55e}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:#000;color:#fff;font-family:Cairo,system-ui,Tahoma,sans-serif;min-height:100vh;overflow-x:hidden}
-button,input,textarea,select{font-family:inherit}
-[hidden]{display:none!important}
-.wrap{max-width:680px;margin:0 auto;padding:14px 12px 115px}
-.top{position:sticky;top:0;z-index:20;height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:#000;border-bottom:1px solid var(--line)}
-.logo{direction:ltr;font-weight:800;font-size:19px;white-space:nowrap}.logo b{color:var(--green)}
-.side{display:flex;align-items:center;gap:8px}
-.icon{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:18px;cursor:pointer;flex:none}
-.chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 12px;font-weight:800;font-size:13px;white-space:nowrap}.chip small{color:var(--muted);margin-inline-end:6px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px;overflow:hidden}
-.card h2{margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:8px}
-.num{width:26px;height:26px;border-radius:8px;background:var(--green);color:#04130a;display:grid;place-items:center;font-size:13px;flex:none}
-.hero{border-color:var(--green);display:flex;align-items:center;gap:12px}.hero h1{margin:0;font-size:18px;line-height:1.3}.hero p{margin:2px 0 0;color:var(--muted);font-size:12.5px}
-.gem{width:44px;height:44px;flex:none}
-.input{width:100%;background:#050505;color:var(--text);border:1px solid #333;border-radius:14px;padding:12px 14px;font-size:15px;margin-bottom:10px;outline:none}
+/* ===== M.G Store — تصميم 2.0 ===== */
+:root{
+  --green:#22c55e;
+  --green-deep:#15803d;
+  --green-soft:#bbf7d0;
+  --gold:#fbbf24;
+  --blue:#38bdf8;
+  --purple:#a78bfa;
+  --red:#f87171;
+  --bg:#070f0b;
+  --card:#121a15;
+  --card2:#17211b;
+  --line:#223228;
+  --text:#eef7f1;
+  --muted:#8ea89a;
+  --radius:18px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  min-height:100vh;
+  font-family:"Cairo",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color:var(--text);
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgba(34,197,94,.16), transparent 60%),
+    radial-gradient(700px 420px at -10% 10%, rgba(56,189,248,.07), transparent 55%),
+    var(--bg);
+  background-attachment:fixed;
+}
+h1,h2,h3{margin:0}
+button,input,select{font-family:inherit}
+::selection{background:var(--green);color:#06120c}
+::-webkit-scrollbar{width:0;height:0}
+
+a,button{cursor:pointer}
+
+/* ---------- generic card ---------- */
+.card{
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  padding:16px;
+  margin:0 16px 14px;
+}
+.muted{color:var(--muted);font-size:13px}
+
+/* ---------- inputs & buttons ---------- */
+.input{
+  width:100%;background:rgba(255,255,255,.04);color:var(--text);
+  border:1px solid var(--line);border-radius:14px;padding:13px 14px;
+  font-size:15px;margin-bottom:10px;outline:none;transition:border-color .15s;
+}
 .input:focus{border-color:var(--green)}
-.btn{width:100%;border:1px solid var(--green);border-radius:14px;padding:12px;background:var(--green);color:#04130a;font-weight:800;font-size:15px;cursor:pointer}
-.btn.ghost{background:transparent;color:var(--green)}.btn:disabled{opacity:.6}.btn:active,.pkg:active,.cat-card:active,.game-card:active{transform:scale(.97)}
-.muted{color:var(--muted);font-size:12.5px}
+.btn{
+  width:100%;border:0;border-radius:14px;padding:14px;font-weight:800;font-size:15px;
+  background:linear-gradient(135deg,var(--green-deep),var(--green));color:#06180d;
+  box-shadow:0 10px 24px -10px rgba(34,197,94,.65);transition:transform .12s,opacity .15s;
+}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.45;box-shadow:none}
+.btn.ghost{
+  background:rgba(255,255,255,.04);color:var(--text);border:1px solid var(--line);
+  box-shadow:none;
+}
+.icon{
+  width:40px;height:40px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card2);color:var(--text);display:grid;place-items:center;font-size:18px;
+}
+.chip{background:none;border:0;color:inherit}
 
-/* شبكة الأقسام الكبيرة (3 أعمدة) مع صور/شعارات مدمجة */
-.cat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.cat-card{appearance:none;-webkit-appearance:none;background:linear-gradient(180deg,#161616 0%,#090909 100%)!important;border:1.5px solid var(--line);border-radius:16px;padding:10px 6px 12px;color:#fff!important;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:8px;text-align:center;min-width:0;min-height:158px;transition:.2s}
-.cat-card:hover,.cat-card.on{border-color:var(--green);background:linear-gradient(180deg,#122b1b 0%,#08140d 100%)!important}
-.cat-ico{width:100%;height:92px;border-radius:12px;position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:32px;background:radial-gradient(circle at 50% 35%,rgba(34,197,94,.26),rgba(10,10,10,.95) 72%);border:1px solid rgba(34,197,94,.3)}
-.cat-ico img,.game-ico img,.pkg-thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cat-badge{position:relative;z-index:2;font-size:10px;font-weight:800;letter-spacing:.4px;color:#bbf7d0;background:rgba(0,0,0,.68);padding:2px 7px;border-radius:999px;border:1px solid rgba(34,197,94,.38)}
-.cat-title{font-weight:800;font-size:12.5px;line-height:1.25;word-break:break-word;color:#fff}
-.cat-sub{font-size:11px;color:var(--muted)}
+/* ---------- auth screen ---------- */
+.auth{
+  min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:24px 20px;text-align:center;max-width:420px;margin:0 auto;
+}
+.auth .gem{width:56px;height:56px;margin-bottom:10px;filter:drop-shadow(0 6px 18px rgba(34,197,94,.45))}
+.auth .logo{font-size:24px;font-weight:900;margin-bottom:4px}
+.auth .muted{margin-bottom:22px}
+.auth .card{width:100%;margin:0;padding:20px}
+.tabs{display:flex;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:16px}
+.tabs button{flex:1;border:0;background:none;color:var(--muted);font-weight:800;padding:10px;border-radius:11px;font-size:14px}
+.tabs button.on{background:linear-gradient(135deg,var(--green-deep),var(--green));color:#06180d}
+.link{background:none;border:0;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
 
-/* شريط التنقل داخل صفحة القسم */
-.page-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-.page-head h1{margin:0;font-size:18px;flex:1}
-.page-head .btn{width:auto;padding:8px 14px;font-size:13px}
+/* ---------- top bar ---------- */
+.top{
+  position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;
+  padding:14px 16px;background:rgba(7,15,11,.78);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);
+}
+.top .side{display:flex;align-items:center;gap:10px}
+.logo{font-weight:900;font-size:17px}
+.logo b{color:var(--green)}
+#wallet{
+  display:flex;flex-direction:column;align-items:flex-end;gap:0;
+  background:linear-gradient(135deg,var(--green-deep),var(--green));color:#06180d;
+  padding:8px 14px;border-radius:13px;font-weight:900;box-shadow:0 8px 20px -8px rgba(34,197,94,.6);
+}
+#wallet small{font-weight:700;font-size:10px;opacity:.85}
 
-/* شبكة الألعاب داخل قسم الألعاب */
-.game-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.game-card{appearance:none;-webkit-appearance:none;background:#0a0a0a!important;border:1.5px solid var(--line);border-radius:16px;padding:12px 10px;color:#fff!important;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;transition:.2s}
-.game-card:hover{border-color:var(--green);background:#0d2215!important}
-.game-ico{width:100%;height:88px;border-radius:12px;position:relative;overflow:hidden;display:grid;place-items:center;font-size:34px;background:radial-gradient(circle at 50% 35%,rgba(34,197,94,.2),rgba(12,12,12,.95) 75%);border:1px solid var(--line)}
-.game-name{font-weight:800;font-size:14px}
+/* ---------- drawer ---------- */
+.shade{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:19;backdrop-filter:blur(2px)}
+.drawer{
+  position:fixed;top:0;bottom:0;right:-300px;width:280px;z-index:20;
+  background:var(--card);border-left:1px solid var(--line);padding:16px;
+  display:flex;flex-direction:column;gap:6px;transition:right .22s ease;overflow-y:auto;
+}
+.drawer.open{right:0}
+.drawer button{
+  background:none;border:1px solid transparent;border-radius:14px;color:var(--text);
+  font-weight:800;font-size:14.5px;text-align:right;
+}
+.drawer button.on{background:rgba(255,255,255,.05)}
+.drawer button:active{background:rgba(255,255,255,.07)}
 
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.pkg{appearance:none;-webkit-appearance:none;background:#050505!important;color:#fff!important;border:2px solid var(--line);border-radius:14px;padding:10px 8px 12px;cursor:pointer;font-weight:800;font-size:14px;text-align:center;min-width:0;transition:.2s;display:flex;flex-direction:column;align-items:center;gap:6px}
-.pkg-thumb{width:100%;height:64px;border-radius:10px;position:relative;overflow:hidden;display:grid;place-items:center;font-size:26px;background:radial-gradient(circle at 50% 40%,rgba(34,197,94,.18),rgba(14,14,14,.95) 75%);border:1px solid #222}
-.pkg span{display:block;color:var(--green);font-size:14px}
-.pkg.wide{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;text-align:right;padding:12px 14px}
-.pkg.wide .pkg-thumb{width:56px;height:56px;flex:none}
-.pkg.on{border-color:var(--green);background:#0c1f13!important;box-shadow:0 0 14px rgba(34,197,94,.22)}
-.code-box{margin-top:8px;background:#07180e;border:1px dashed var(--green);border-radius:10px;padding:8px 10px;font-size:12px;color:#bbf7d0;user-select:all;word-break:break-all}
+/* ---------- layout ---------- */
+.wrap{max-width:480px;margin:0 auto;padding-top:4px;padding-bottom:40px}
 
-.qty{display:flex;justify-content:space-between;align-items:center}.qty div{display:flex;gap:14px;align-items:center;direction:ltr;font-weight:800}
-.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:15}
-.bar>div{max-width:648px;margin:auto;display:flex;justify-content:space-between;align-items:center;gap:12px}.bar .btn{max-width:210px}
-.price{font-size:20px;font-weight:800;color:var(--green)}
-.row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}.row:last-child{border:0}
-.tag{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:11.5px;white-space:nowrap}.tag.ok{color:var(--green);border-color:var(--green)}
-.acts{display:flex;gap:8px}.acts .btn{width:auto;white-space:nowrap;padding:8px 12px;font-size:13px}
-.shade{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:40}
-.drawer{position:fixed;top:0;bottom:0;right:0;width:270px;background:var(--card);border-left:1px solid var(--line);z-index:50;padding:18px 14px;display:flex;flex-direction:column;gap:8px;transform:translateX(100%);visibility:hidden;transition:.25s}
-.drawer.open{transform:none;visibility:visible}
-.drawer button,.drawer a{background:none;border:1px solid var(--line);border-radius:12px;color:var(--text);padding:12px;text-align:right;font-weight:700;font-size:14px;text-decoration:none;cursor:pointer}
-.auth{max-width:400px;margin:auto;padding:40px 16px;text-align:center}.auth .gem{display:block;margin:0 auto 8px}
-.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin-bottom:14px}
-.tabs button{background:#000;border:1px solid var(--line);color:var(--muted);border-radius:12px;padding:10px;font-weight:700;cursor:pointer}.tabs button.on{background:var(--green);color:#04130a}
-.qr{display:block;width:200px;margin:0 auto 12px;background:#fff;padding:8px;border-radius:14px}
-.addr{border:1px dashed var(--green);border-radius:12px;padding:10px;font-size:12px;word-break:break-all;text-align:center;margin-bottom:10px}
-.toast{position:fixed;bottom:92px;left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;background:var(--card2);border:1px solid var(--green);border-radius:999px;padding:10px 18px;font-size:13px;z-index:90;text-align:center}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media (max-width:390px){.cat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.btn.ghost.danger{color:#ef4444;border-color:#ef4444}
+/* ---------- hero ---------- */
+.hero{
+  position:relative;overflow:hidden;
+  background:linear-gradient(135deg,#132019,#0e1613 65%);
+  display:flex;align-items:center;gap:14px;padding:20px 18px;
+}
+.hero::after{content:"";position:absolute;inset:0;background:radial-gradient(220px 160px at 90% 0%,rgba(34,197,94,.3),transparent 70%);pointer-events:none}
+.hero .gem{width:46px;height:46px;flex:none;position:relative}
+.hero h1{font-size:19px;font-weight:900;margin-bottom:4px;position:relative}
+.hero p{position:relative}
 
-/* بطاقة الباقة: الصورة أوضح والاسم ما ينضغط */
-.pkg-thumb{height:72px}
-.pkg.wide>div:last-child{flex:1;min-width:0;text-align:right}
+#searchInput{margin:0}
+
+.card h2{font-size:16px;font-weight:800;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+
+/* ---------- big image tiles: categories + games ---------- */
+.cat-grid,.game-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cat-card,.game-card{
+  position:relative;overflow:hidden;border-radius:18px;border:1px solid var(--line);
+  aspect-ratio:1/1.05;
+  background:radial-gradient(circle at 50% 32%,rgba(34,197,94,.35),#0d140f 70%);
+  display:flex;flex-direction:column;justify-content:flex-end;padding:0;text-align:right;
+  transition:transform .15s;box-shadow:0 10px 26px -14px rgba(0,0,0,.6);
+}
+.cat-card:active,.game-card:active{transform:scale(.97)}
+.cat-ico,.game-ico{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden}
+.cat-ico img,.pkg-thumb img,.game-ico img{width:100%;height:100%;object-fit:cover}
+.cat-card::before,.game-card::before{
+  content:"";position:absolute;inset:0;z-index:1;
+  background:linear-gradient(to top,rgba(4,9,6,.97) 22%,rgba(4,9,6,.35) 60%,transparent 85%);
+}
+.cat-title,.game-name{position:relative;z-index:2;padding:14px 12px 2px;font-weight:800;font-size:14px;overflow-wrap:anywhere}
+.cat-sub{position:relative;z-index:2;padding:0 12px 12px;color:var(--green-soft);font-size:11px;font-weight:700;opacity:.9}
+
+/* search results grid can be 3 columns (smaller) */
+#results.game-grid{grid-template-columns:repeat(3,1fr)}
+#results .game-card{aspect-ratio:1/1.2}
+#results .game-name{font-size:12px;padding:10px 8px 2px}
+#results .cat-sub{padding:0 8px 10px;font-size:10px}
+
+/* ---------- page head (back button pages) ---------- */
+.page-head{display:flex;align-items:center;gap:10px;padding:14px 16px 6px}
+.page-head h1{font-size:17px;font-weight:900;flex:1}
+.page-head .btn.ghost{width:auto;padding:9px 14px;font-size:13px}
+.page-head img{width:46px;height:46px;border-radius:13px;object-fit:cover;border:1px solid var(--line)}
+
+/* ---------- catalog: packages (product cards) ---------- */
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pkg{
+  display:flex;flex-direction:column;align-items:stretch;gap:0;
+  background:var(--card2);border:1px solid var(--line);
+  border-radius:16px;padding:0 0 12px;text-align:center;overflow:hidden;
+  transition:border-color .15s,box-shadow .15s,transform .12s;position:relative;
+}
+.pkg:active{transform:scale(.97)}
+.pkg.on{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset,0 8px 24px -10px rgba(34,197,94,.5)}
+.pkg-thumb{
+  width:100%;aspect-ratio:1/0.82;border-radius:0;overflow:hidden;flex:none;position:relative;
+  background:radial-gradient(circle at 50% 35%,rgba(34,197,94,.28),#0d140f 72%);
+}
+.pkg-thumb img{width:62%;height:62%;object-fit:contain;position:absolute;inset:0;margin:auto;filter:drop-shadow(0 8px 16px rgba(0,0,0,.5))}
+.pkg > div:last-child{display:flex;flex-direction:column;gap:2px;font-weight:800;font-size:14px;padding:10px 10px 0}
+.pkg span{color:var(--green);font-weight:900;font-size:16px}
+.pkg small{display:block;color:var(--muted);font-weight:600;font-size:11px;margin-top:1px}
+
+.num{display:inline-flex;width:20px;height:20px;border-radius:50%;background:var(--green);color:#06180d;
+  align-items:center;justify-content:center;font-size:11px;margin-left:8px}
+
+.qty{display:flex;align-items:center;justify-content:space-between}
+.qty > div{display:flex;align-items:center;gap:14px;font-weight:900;font-size:16px}
+
+/* sticky buy bar */
+.bar{position:sticky;bottom:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 60%,transparent)}
+.bar > div{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);
+  border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.bar .price{font-weight:900;font-size:18px}
+.bar .muted{font-size:11.5px}
+.bar .btn{width:auto;padding:13px 26px}
+
+/* ---------- pay ---------- */
+.qr{width:170px;height:170px;display:block;margin:4px auto 14px;border-radius:14px;background:#fff;padding:8px}
+.addr{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;padding:10px;
+  text-align:center;font-weight:800;margin-bottom:10px;word-break:break-all;direction:ltr}
+
+/* ---------- orders / deposits rows ---------- */
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.code-box{margin-top:6px;background:rgba(34,197,94,.1);border:1px dashed var(--green);color:var(--green-soft);
+  border-radius:10px;padding:8px 10px;font-weight:800;direction:ltr;text-align:center;letter-spacing:.5px}
+.tag{font-size:11.5px;font-weight:800;padding:5px 10px;border-radius:999px;background:var(--card2);
+  border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.tag.ok{color:var(--green);border-color:rgba(34,197,94,.4);background:rgba(34,197,94,.1)}
+.tag.bad{color:var(--red);border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.1)}
+
+/* ---------- confirm sheet ---------- */
+.sheet{background:var(--card);border-top:1px solid var(--line);padding:18px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -20px 50px rgba(0,0,0,.5)}
+.sheet::before{content:"";display:block;width:40px;height:4px;background:var(--line);border-radius:99px;margin:0 auto 14px}
+.sheet h2{font-size:16px;font-weight:900;text-align:center;margin-bottom:14px}
+.sheet dl{margin:0}
+.sheet dt{color:var(--muted);font-size:13px}
+.sheet dd{font-weight:800;font-size:13.5px}
+.sheet dl > dt:last-of-type,.sheet dl > dd:last-of-type{color:var(--green);font-size:16px}
+.sheet .acts .btn{padding:13px}
+.sheet .acts .btn.ghost{flex:none;width:auto;padding:13px 20px}
+
+/* ---------- status text ---------- */
+.status.ok{color:var(--green)}
+.status.bad{color:var(--red)}
+.status.wait{color:var(--muted)}
+
+/* ---------- toast ---------- */
+.toast{
+  position:fixed;top:14px;left:14px;right:14px;max-width:420px;margin:0 auto;
+  background:var(--text);color:#0a1310;border-radius:13px;padding:13px;font-weight:800;
+  text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.4);
+}
+
+/* ---------- small screens polish ---------- */
+@media (max-width:360px){
+  .cat-grid,.game-grid{gap:9px}
+  .card{margin:0 12px 12px}
+}

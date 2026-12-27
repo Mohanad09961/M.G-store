@@ -74,7 +74,6 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 
       <div class="card" style="padding:10px 12px"><input class="input" id="searchInput" type="search" placeholder="🔎 دوّر على لعبة أو تطبيق أو بطاقة" style="margin:0"></div>
       <div id="home">
-        <div class="card"><h2>🔥 الأكثر طلباً</h2><div class="game-grid" id="popular"></div></div>
         <div class="card"><h2>الأقسام</h2><div class="cat-grid" id="categories"></div></div>
       </div>
       <div class="game-grid" id="results" hidden></div>
@@ -224,7 +223,6 @@ const tile = (g) => `<button type="button" class="game-card" data-group="${esc(g
 
 function renderShop() {
   const groups = state.groups || [];
-  $("popular").innerHTML = groups.filter((g) => g.section === "games").slice(0, 6).map(tile).join("") || '<p class="muted">المتجر قيد التحديث، ارجع بعد قليل.</p>';
   $("categories").innerHTML = state.categories.map((c) => {
     const count = groups.filter((g) => g.section === c.id).length;
     return count ? `<button type="button" class="cat-card" data-cat="${esc(c.id)}"><div class="cat-ico">${mediaHtml("", c.id, c.name)}</div><div class="cat-title">${esc(c.name)}</div><div class="cat-sub">${count} منتج</div></button>` : "";
