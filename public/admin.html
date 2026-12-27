@@ -36,7 +36,7 @@ summary{cursor:pointer;padding:12px 0;font-weight:800}
     <div class="card" id="list"></div>
     <form class="card" id="settings" hidden>
       <p class="muted" id="g2info" style="white-space:pre-line"></p>
-      <button class="btn ghost" type="button" id="sync" style="margin-bottom:12px">مزامنة مع G2Bulk الآن</button>
+      <button class="btn ghost" type="button" id="sync" style="margin-bottom:12px">مزامنة الأسعار الآن</button>
       <label class="muted">سعر الصرف (ليرة لكل 1$)<input class="input" id="rate" type="number" inputmode="decimal" step="any" min="1" required></label>
       <label class="muted">نسبة ربحك % (بتتطبق على كل المنتجات)<input class="input" id="margin" type="number" inputmode="decimal" step="any" min="1" max="200" required></label>
       <p class="muted">الأسعار بتتحسب لحالها. اختر منتج لتشوف التكلفة والربح، واكتب بالخانة فقط إذا بدك سعر خاص.</p>
@@ -79,7 +79,7 @@ async function load() {
   data.users = Array.isArray(data.users) ? data.users : [];
   data.packages = Array.isArray(data.packages) ? data.packages : [];
   await fillSettings();
-  $("provider").textContent = data.configured ? "الشحن: تلقائي عبر G2Bulk" : "الشحن: يدوي (ما في مفتاح G2Bulk)";
+  $("provider").textContent = data.configured ? data.dpBalance === undefined ? "الشحن: تلقائي عبر G2Bulk" : "الشحن: تلقائي — فري فاير عبر Donaport والباقي عبر G2Bulk" : "الشحن: يدوي (ما في مفتاح G2Bulk)";
   $("login").hidden = true;
   $("panel").hidden = false;
   render();
@@ -151,7 +151,7 @@ function render() {
   const orderStatus = { done: "تم", refunded: "مسترجع", sending: "جاري الإرسال", processing: "قيد الشحن", review: "بحاجة للمراجعة", paid_from_wallet: "مدفوع من الرصيد" };
   const rows = {
     deposits: () => data.depositRequests.filter((d) => match(d.userName, d.txRef)).map((d) => `<div class="row"><div><b>${esc(d.userName || "زبون")}</b> — ${Number(d.amountSyp) > 0 ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س = " : ""}$${Number(d.amount || 0).toFixed(2)}<div class="muted">عملية: ${esc(d.txRef || "—")}${d.status === "pending" && !d.amountSyp ? " · ⚠️ طلب قديم: تأكد من العملة قبل القبول" : ""}</div></div>${d.status === "pending" ? actions("deposits", d.id, "approve", "قبول", "reject", "رفض") : `<span class="tag">${d.status === "approved" ? "مقبول" : d.status === "rejected" ? "مرفوض" : esc(d.status || "غير معروف")}</span>`}</div>`),
-    orders: () => data.orders.filter((o) => match(o.userId, o.playerId)).map((o) => `<div class="row"><div><b>${esc(o.userId || "زبون")}</b> — ${esc(o.packageName || "باقة")} × ${Number(o.quantity || 0)}<div class="muted">${o.targetAccount ? "التواصل: " + esc(o.targetAccount) : "Player ID: " + esc(o.playerId || "—")}${o.serverId ? " · سيرفر: " + esc(o.serverId) : ""} · $${Number(o.price || 0).toFixed(2)}${o.status === "review" ? " · ⚠️ تأكد من G2Bulk قبل أي إجراء" : ""}${o.note ? " · " + esc(o.note) : ""}</div></div>${["paid_from_wallet", "processing", "review"].includes(o.status) ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${esc(orderStatus[o.status] || o.status || "غير معروف")}</span>`}</div>`),
+    orders: () => data.orders.filter((o) => match(o.userId, o.playerId)).map((o) => `<div class="row"><div><b>${esc(o.userId || "زبون")}</b> — ${esc(o.packageName || "باقة")} × ${Number(o.quantity || 0)}<div class="muted">${o.targetAccount ? "التواصل: " + esc(o.targetAccount) : "Player ID: " + esc(o.playerId || "—")}${o.serverId ? " · سيرفر: " + esc(o.serverId) : ""} · $${Number(o.price || 0).toFixed(2)}${o.status === "review" ? ` · ⚠️ تأكد من ${o.g2?.dp ? "Donaport" : "G2Bulk"} قبل أي إجراء` : ""}${o.note ? " · " + esc(o.note) : ""}</div></div>${["paid_from_wallet", "processing", "review"].includes(o.status) ? actions("orders", o.id, "done", "تم الشحن", "refund", "استرجاع") : `<span class="tag">${esc(orderStatus[o.status] || o.status || "غير معروف")}</span>`}</div>`),
     users: () => data.users.filter((u) => match(u.name, u.contact)).map((u) => `<div class="row"><div>${esc(u.name || "—")}<div class="muted">${esc(u.contact || "—")}</div><b class="price" style="font-size:16px">$${Number(u.balance || 0).toFixed(2)}</b></div><div class="acts"><button class="btn" data-balance="${esc(u.id)}">تعديل الرصيد</button><button class="btn ghost danger" data-delete="${esc(u.id)}">حذف</button></div></div>`)
   }[tab]();
   $("list").innerHTML = rows.join("") || '<p class="muted">لا يوجد شيء بعد.</p>';
@@ -214,7 +214,7 @@ $("list").onclick = async (e) => {
     method = "DELETE";
   } else if (!url || !confirm("متأكد: " + b.textContent + "؟")) return;
   else if (url.endsWith("/refund") && data.orders.find((o) => url.includes(encodeURIComponent(o.id)))?.status === "processing") {
-    if (!confirm("⚠️ الطلب لسا قيد الشحن عند G2Bulk. إذا وصلت الجواهر بعد الاسترجاع بتخسر المبلغ مرتين. تأكدت إنو ما رح يوصل؟")) return;
+    if (!confirm("⚠️ الطلب لسا قيد الشحن عند المزود. إذا وصلت الجواهر بعد الاسترجاع بتخسر المبلغ مرتين. تأكدت إنو ما رح يوصل؟")) return;
     payload = { force: true };
   }
   b.disabled = true;

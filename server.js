@@ -258,6 +258,11 @@ class HttpError extends Error {
 
 const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
+// اللي بيوصل للزبون: بدون بيانات المزود ولا الملاحظات الداخلية
+function publicOrder({ g2, note, userId, ...order }) {
+  return order;
+}
+
 function safeUser(user) {
   if (!user) return null;
   return {
@@ -337,15 +342,31 @@ async function dp(pathname, body) {
   return json;
 }
 
+// اسم الباقة للزبون: "100 جوهرة" بدل اسم المزود
+function dpName(x) {
+  const raw = String(x.name_en || x.name).replace(/donaport/ig, "").trim();
+  const gems = raw.match(/^([\d,. ]+)(?:\([\d,.+ ]+\)\s*)?(?:diamonds?)?$/i) || raw.match(/^([\d,]+)[^a-z]*diamonds?\b/i) || raw.match(/diamonds?\D*?([\d,]+)$/i);
+  return gems ? `${gems[1].trim()} جوهرة` : raw;
+}
+
+let dpCache = { at: 0, list: [] };
+async function dpProducts() {
+  if (Date.now() - dpCache.at > 30000) {
+    const json = await dp("/products");
+    dpCache = { at: Date.now(), list: Array.isArray(json) ? json : json.products || json.data || [] };
+  }
+  return dpCache.list;
+}
+
 async function loadDonaport() {
-  const json = await dp("/products");
-  const all = Array.isArray(json) ? json : json.products || json.data || [];
+  dpCache.at = 0;
+  const all = await dpProducts();
   const ff = all.filter((x) => x.game === "freefire");
   const list = ff.filter((x) => DP_REGION.test(String(x.region)) && Number(x.price) > 0);
   if (!list.length) throw new Error("ما في باقات للشرق الأوسط. المناطق الموجودة: " + [...new Set(ff.map((x) => x.region))].join(", "));
   return {
     id: DP_GROUP, kind: "topup", name: "Free Fire (Middle East)", needsServer: false, servers: null, section: "games", image: null,
-    packages: list.map((x) => ({ id: "d:" + x.sku, ref: x.sku, name: String(x.name_en || x.name), cost: Number(x.price) }))
+    packages: list.map((x) => ({ id: "d:" + x.sku, ref: x.sku, name: dpName(x), cost: Number(x.price) }))
       .sort((a, b) => a.cost - b.cost)
   };
 }
@@ -436,6 +457,11 @@ async function doSync() {
       if (old) groups.push(old);
     }
   }
+  // نفس صورة واسم فري فاير اللي كانوا قبل (من G2Bulk)
+  const mine = groups.find((g) => g.id === DP_GROUP);
+  const twin = mine && groups.find((g) => g !== mine && g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name));
+  if (twin) { mine.name = twin.name; mine.image = twin.image; }
+
   // مجموعة Donaport القديمة ما لازم تتكرر مع مجموعات G2Bulk المحفوظة
   const unique = [...new Map(groups.map((g) => [g.id, g])).values()];
 
@@ -497,8 +523,7 @@ async function applyDonaport(id, json, from) {
 async function sendToDonaport(order) {
   let posted = false;
   try {
-    const all = await dp("/products");
-    const list = Array.isArray(all) ? all : all.products || all.data || [];
+    const list = await dpProducts();
     const cost = Number(list.find((x) => x.sku === order.g2.dp)?.price);
     if (!(cost > 0)) throw new Error("الباقة غير متوفرة عند المورد");
     if (cost >= Number(order.price)) throw new Error("سعر المورد تغير");
@@ -574,9 +599,13 @@ async function pollVoucher(order) {
 
 let polling = false;
 async function pollOrders() {
-  if (polling || !G2BULK_API_KEY) return;
+  if (polling || !(G2BULK_API_KEY || DONAPORT_API_KEY)) return;
   polling = true;
   try {
+    for (const order of readDb().orders.filter((o) => o.status === "review" && o.g2?.dp && DONAPORT_API_KEY).slice(0, 20)) {
+      try { await applyDonaport(order.id, await dp(`/order/${order.id}?by=external`), "review"); }
+      catch (err) { if (err.code !== 404) console.error("Donaport review:", order.id, err.message); }
+    }
     for (const order of readDb().orders.filter((o) => o.status === "processing" && o.g2?.orderId)) {
       try {
         if (order.g2.dp) { await applyDonaport(order.id, await dp(`/order/${order.g2.orderId}`), "processing"); continue; }
@@ -704,7 +733,7 @@ app.get("/api/bootstrap", (req, res) => {
       qrUrl: hasQr ? "/shamcash-qr.png" : null
     },
     myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 20),
-    myOrders: db.orders.filter((o) => o.userId === user.id).slice(0, 20)
+    myOrders: db.orders.filter((o) => o.userId === user.id).slice(0, 20).map(publicOrder)
   });
 });
 
@@ -776,7 +805,7 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
   const found = findItem(db, packageId);
   if (!found || found.group.kind !== "topup") return res.json({ ok: true, name: null });
   const id = String(playerId || "").trim();
-  if (!validPlayer(found.group, id)) throw new HttpError(400, "Player ID غير صحيح");
+  if (!validPlayer(found.group, id) || (found.group.id === DP_GROUP && !/^\d{6,15}$/.test(id))) throw new HttpError(400, "Player ID غير صحيح");
   // الرفض القاطع فقط للألعاب المعروف أن فحصها موثوق
   const strict = NUMERIC_RE.test(found.group.name);
   if (found.group.id === DP_GROUP) {
@@ -830,7 +859,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     let cleanServer = "";
     if (!voucher) {
       cleanPlayerId = String(playerId || "").trim();
-      if (!validPlayer(group, cleanPlayerId)) throw new HttpError(400, "Player ID غير صحيح");
+      if (!validPlayer(group, cleanPlayerId) || (group.id === DP_GROUP && !/^\d{6,15}$/.test(cleanPlayerId))) throw new HttpError(400, "Player ID غير صحيح");
       if (group.needsServer) {
         cleanServer = clean(serverId, 40);
         const valid = group.servers ? Object.values(group.servers).map(String).includes(cleanServer) : cleanServer.length > 0;
@@ -868,10 +897,10 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     const now = readDb().orders.filter((o) => orders.some((x) => x.id === o.id));
     if (now.every((o) => o.status === "refunded")) throw new HttpError(409, "تعذر شراء الكود، رجع المبلغ لرصيدك");
     const user = readDb().users.find((u) => u.id === orders[0].userId);
-    return res.json({ ok: true, balance: user.balance, order: now[0], deliveredCodes: now.map((o) => o.deliveredCode).filter(Boolean) });
+    return res.json({ ok: true, balance: user.balance, order: publicOrder(now[0]), deliveredCodes: now.map((o) => o.deliveredCode).filter(Boolean) });
   }
 
-  res.json({ ok: true, balance, order: orders[0], deliveredCodes: [] });
+  res.json({ ok: true, balance, order: publicOrder(orders[0]), deliveredCodes: [] });
 
   for (const order of orders) {
     await (order.g2.dp ? sendToDonaport : sendToG2Bulk)(order).catch((err) => console.error(err));
@@ -1013,7 +1042,7 @@ function closeOrder(status) {
       if (["done", "refunded"].includes(order.status)) throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
       if (order.status === "sending") throw new HttpError(409, "الطلب قيد الإرسال، اضغط تحديث بعد قليل");
       if (status === "refunded" && order.status === "processing" && req.body?.force !== true) {
-        throw new HttpError(409, "الطلب لسا قيد الشحن عند المزود. تأكد من G2Bulk قبل الاسترجاع");
+        throw new HttpError(409, "الطلب لسا قيد الشحن عند المزود. تأكد من المزود قبل الاسترجاع");
       }
       if (status === "refunded") refund(db, order);
       else order.status = status;
@@ -1067,7 +1096,7 @@ loadDb()
   }))
   .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
   .then(() => setInterval(() => syncG2().catch((e) => console.error(e.message)), Number(process.env.SYNC_MS) || 60 * 60 * 1000).unref())
-  .then(() => app.listen(PORT, () => console.log(`M.G Store v16 running on http://localhost:${PORT}`)))
+  .then(() => app.listen(PORT, () => console.log(`M.G Store v17 running on http://localhost:${PORT}`)))
   .then(() => syncG2()?.then(() => console.log("مزامنة G2Bulk تمت", syncNotes.join(" | "))).catch((e) => console.error(e.message)))
   .catch((err) => {
     console.error(err.message);
