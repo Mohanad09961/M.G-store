@@ -19,6 +19,12 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
 
+// ===== Donaport: مزود فري فاير فقط =====
+const DONAPORT_BASE_URL = (process.env.DONAPORT_BASE_URL || "https://donaport.com/api/v1").replace(/\/+$/, "");
+const DONAPORT_API_KEY = process.env.DONAPORT_API_KEY || "";
+const DP_GROUP = "d:freefire-mena";
+const DP_REGION = new RegExp(process.env.DONAPORT_REGION || "mena|middle[ _-]?east|north africa", "i");
+
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
 
 app.set("trust proxy", 1);
@@ -87,6 +93,9 @@ const baseName = (name) => name.replace(MENA_RE, "").replace(/[()\-]/g, " ").rep
 
 function fitsSyria(group, item) {
   const text = group.kind === "voucher" ? `${group.name} ${item.name}` : group.name;
+  // إذا فري فاير متوفر من Donaport منخفي نسخة G2Bulk (الأدمن بيقدر يظهرها)
+  if (DONAPORT_API_KEY && group.id !== DP_GROUP && group.kind === "topup" && /free ?fire/i.test(text) && MENA_RE.test(text)
+      && cat.groups.some((g) => g.id === DP_GROUP)) return false;
   if (MENA_RE.test(text)) return true;
   if (FOREIGN_WORDS.test(text) || FOREIGN_CODES.test(text)) return false;
   if (/free ?fire/i.test(text) && group.kind === "topup") return false; // حسابات سوريا على سيرفر الميدل ايست
@@ -97,7 +106,7 @@ function fitsSyria(group, item) {
 }
 
 function sellable(db, group) {
-  if (!G2BULK_API_KEY || db.hidden[group.id] === true) return [];
+  if (!(group.id === DP_GROUP ? DONAPORT_API_KEY : G2BULK_API_KEY) || db.hidden[group.id] === true) return [];
   return group.packages.filter((item) => item.stock !== 0 && (db.hidden[group.id] === false || fitsSyria(group, item)));
 }
 const visibleGroups = (db) => cat.groups.map((g) => ({ ...g, packages: sellable(db, g) })).filter((g) => g.packages.length);
@@ -310,6 +319,37 @@ async function g2(pathname, { body, headers, tries = 0 } = {}) {
   return json;
 }
 
+// ===== Donaport =====
+async function dp(pathname, body) {
+  const resp = await fetch(DONAPORT_BASE_URL + pathname, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", "X-API-Key": DONAPORT_API_KEY },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(60000)
+  });
+  const json = await resp.json().catch(() => null);
+  if (!resp.ok || !json) {
+    const e = new Error(String(json?.error?.message || `Donaport ${resp.status}`).slice(0, 200));
+    e.code = resp.status;
+    e.reason = json?.error?.code;
+    throw e;
+  }
+  return json;
+}
+
+async function loadDonaport() {
+  const json = await dp("/products");
+  const all = Array.isArray(json) ? json : json.products || json.data || [];
+  const ff = all.filter((x) => x.game === "freefire");
+  const list = ff.filter((x) => DP_REGION.test(String(x.region)) && Number(x.price) > 0);
+  if (!list.length) throw new Error("ما في باقات للشرق الأوسط. المناطق الموجودة: " + [...new Set(ff.map((x) => x.region))].join(", "));
+  return {
+    id: DP_GROUP, kind: "topup", name: "Free Fire (Middle East)", needsServer: false, servers: null, section: "games", image: null,
+    packages: list.map((x) => ({ id: "d:" + x.sku, ref: x.sku, name: String(x.name_en || x.name), cost: Number(x.price) }))
+      .sort((a, b) => a.cost - b.cost)
+  };
+}
+
 // ===== المزامنة: سحب كل الألعاب والبطاقات من G2Bulk =====
 let syncing = null;
 let syncNotes = [];
@@ -366,7 +406,7 @@ async function doSync() {
     if (skipped) notes.push(`${skipped} لعبة تحتاج بيانات دخول أو اسم شخصية، ما انضافت`);
   } catch (err) {
     notes.push("تعذر جلب الألعاب: " + err.message);
-    groups.push(...cat.groups.filter((g) => g.kind === "topup"));
+    groups.push(...cat.groups.filter((g) => g.kind === "topup" && g.id !== DP_GROUP));
   }
 
   try {
@@ -388,7 +428,18 @@ async function doSync() {
     groups.push(...cat.groups.filter((g) => g.kind === "voucher"));
   }
 
-  setCatalog({ groups, syncedAt: new Date().toISOString() });
+  if (DONAPORT_API_KEY) {
+    try { groups.push(await loadDonaport()); }
+    catch (err) {
+      notes.push("Donaport: " + err.message);
+      const old = previous.get(DP_GROUP);
+      if (old) groups.push(old);
+    }
+  }
+  // مجموعة Donaport القديمة ما لازم تتكرر مع مجموعات G2Bulk المحفوظة
+  const unique = [...new Map(groups.map((g) => [g.id, g])).values()];
+
+  setCatalog({ groups: unique, syncedAt: new Date().toISOString() });
   await saveCatalog();
   syncNotes = notes;
 }
@@ -429,6 +480,46 @@ async function sendToG2Bulk(order) {
     if (result.orderId) o.g2.orderId = result.orderId;
     if (result.note) o.note = result.note;
   });
+}
+
+// حالة Donaport: completed / refunded / processing
+async function applyDonaport(id, json, from) {
+  await commit((db) => {
+    const o = db.orders.find((x) => x.id === id);
+    if (!o || o.status !== from) return;
+    o.g2.orderId = json.order_id;
+    if (json.status === "completed") o.status = "done";
+    else if (json.status === "refunded") { refund(db, o); o.note = "فشل الشحن عند المزود وتم الاسترجاع تلقائياً"; }
+    else o.status = "processing";
+  });
+}
+
+async function sendToDonaport(order) {
+  let posted = false;
+  try {
+    const all = await dp("/products");
+    const list = Array.isArray(all) ? all : all.products || all.data || [];
+    const cost = Number(list.find((x) => x.sku === order.g2.dp)?.price);
+    if (!(cost > 0)) throw new Error("الباقة غير متوفرة عند المورد");
+    if (cost >= Number(order.price)) throw new Error("سعر المورد تغير");
+    posted = true;
+    const json = await dp("/order", { external_id: order.id, sku: order.g2.dp, uid: order.playerId });
+    if (!json.order_id) throw new Error("رد غير مفهوم من Donaport");
+    await applyDonaport(order.id, json, "sending");
+  } catch (err) {
+    let safe = !posted || [400, 401, 402, 403, 404, 422, 429].includes(err.code);
+    if (!safe) {
+      // انقطاع أو خطأ خادم: منسأل المزود إذا الطلب انعمل
+      try { return await applyDonaport(order.id, await dp(`/order/${order.id}?by=external`), "sending"); }
+      catch (e) { safe = e.code === 404 && ["product_unavailable", "service_unavailable"].includes(err.reason); }
+    }
+    await commit((db) => {
+      const o = db.orders.find((x) => x.id === order.id);
+      if (!o || o.status !== "sending") return;
+      if (safe) { refund(db, o); o.note = "تعذر الشحن وتم استرجاع المبلغ: " + err.message; }
+      else { o.status = "review"; o.note = "تأكد من Donaport: " + err.message; }
+    });
+  }
 }
 
 // ===== أكواد G2Bulk: لا يُشترى أي كود إلا بعد طلب زبون =====
@@ -488,6 +579,7 @@ async function pollOrders() {
   try {
     for (const order of readDb().orders.filter((o) => o.status === "processing" && o.g2?.orderId)) {
       try {
+        if (order.g2.dp) { await applyDonaport(order.id, await dp(`/order/${order.g2.orderId}`), "processing"); continue; }
         if (order.g2.productId) { await pollVoucher(order); continue; }
         const json = await g2("/v1/games/order/status", { body: { order_id: order.g2.orderId, game: order.g2.game } });
         const status = String(json.order?.status || "").toUpperCase();
@@ -687,6 +779,15 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
   if (!validPlayer(found.group, id)) throw new HttpError(400, "Player ID غير صحيح");
   // الرفض القاطع فقط للألعاب المعروف أن فحصها موثوق
   const strict = NUMERIC_RE.test(found.group.name);
+  if (found.group.id === DP_GROUP) {
+    let check = null;
+    try { check = await dp("/validate", { sku: found.item.ref, uid: id }); }
+    catch (err) { console.error("Donaport check:", err.message); }
+    if (check && !check.valid && ["invalid_uid", "region_unsupported"].includes(check.code)) {
+      throw new HttpError(400, check.code === "region_unsupported" ? "الحساب مو على سيرفر الشرق الأوسط" : "Player ID غير موجود");
+    }
+    return res.json({ ok: true, name: check?.player_name || null });
+  }
   let result = null;
   try {
     result = await g2("/v1/games/checkPlayerId", { body: { game: found.group.code, user_id: id, server_id: clean(serverId, 40) || undefined } });
@@ -746,7 +847,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       quantity: 1,
       price: unit,
       status: "sending",
-      g2: voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
+      g2: group.id === DP_GROUP ? { dp: item.ref } : voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
@@ -764,7 +865,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
   res.json({ ok: true, balance, order: orders[0], deliveredCodes: [] });
 
   for (const order of orders) {
-    await sendToG2Bulk(order).catch((err) => console.error(err));
+    await (order.g2.dp ? sendToDonaport : sendToG2Bulk)(order).catch((err) => console.error(err));
   }
 }));
 
@@ -808,6 +909,7 @@ app.get("/api/admin/overview", checkAdminPass, route(async (req, res) => {
     margin: db.margin,
     configured: Boolean(G2BULK_API_KEY),
     g2Balance,
+    dpBalance: DONAPORT_API_KEY ? await dp("/balance").then((r) => r.balance ?? null, () => null) : undefined,
     syncedAt: cat.syncedAt,
     syncing: Boolean(syncing),
     syncNotes

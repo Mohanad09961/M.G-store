@@ -125,7 +125,7 @@ async function fillSettings() {
   if (section) $("section").value = section;
   edits = {};
   $("g2info").textContent = !data.configured ? "⚠️ أضف G2BULK_API_KEY في Render، بدونه المتجر فاضي."
-    : `رصيدك عند G2Bulk: ${data.g2Balance === null ? "غير معروف" : money(data.g2Balance)}\nالظاهر للزبائن: ${data.groups.filter((g) => !g.hidden).length} من ${data.groups.length} · آخر مزامنة: ${data.syncedAt ? new Date(data.syncedAt).toLocaleString("ar") : "لم تتم بعد"}`
+    : `${data.dpBalance === undefined ? "" : "رصيدك عند Donaport: " + (data.dpBalance === null ? "غير معروف" : "$" + data.dpBalance) + "\n"}رصيدك عند G2Bulk: ${data.g2Balance === null ? "غير معروف" : money(data.g2Balance)}\nالظاهر للزبائن: ${data.groups.filter((g) => !g.hidden).length} من ${data.groups.length} · آخر مزامنة: ${data.syncedAt ? new Date(data.syncedAt).toLocaleString("ar") : "لم تتم بعد"}`
       + (data.syncing ? "\n⏳ المزامنة شغالة، اضغط تحديث بعد دقيقتين" : "")
       + data.syncNotes.map((n) => "\n⚠️ " + n).join("");
   $("sync").hidden = !data.configured;
