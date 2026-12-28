@@ -22,7 +22,8 @@ const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
 // ===== Donaport: مزود فري فاير فقط =====
 const DONAPORT_BASE_URL = (process.env.DONAPORT_BASE_URL || "https://donaport.com/api/v1").replace(/\/+$/, "");
 const DONAPORT_API_KEY = process.env.DONAPORT_API_KEY || "";
-const DP_GROUP = "d:freefire-mena";
+const DP_GROUP = "d:freefire-mena"; // الشرق الأوسط (السيرفر الأساسي)
+const isDp = (id) => String(id).startsWith("d:freefire-"); // كل سيرفرات Donaport
 const DP_REGION = new RegExp(process.env.DONAPORT_REGION || "mena|middle[ _-]?east|north africa", "i");
 
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
@@ -110,7 +111,7 @@ function fitsSyria(group, item, ffSource) {
 
 function sellable(db, group) {
   if (group.id === DP_GROUP && db.ffSource === "g2") return [];
-  if (!(group.id === DP_GROUP ? DONAPORT_API_KEY : G2BULK_API_KEY) || db.hidden[group.id] === true) return [];
+  if (!(isDp(group.id) ? DONAPORT_API_KEY : G2BULK_API_KEY) || db.hidden[group.id] === true) return [];
   return group.packages.filter((item) => item.stock !== 0 && (db.hidden[group.id] === false || fitsSyria(group, item, db.ffSource)));
 }
 const visibleGroups = (db) => cat.groups.map((g) => ({ ...g, packages: sellable(db, g) })).filter((g) => g.packages.length);
@@ -368,13 +369,21 @@ async function loadDonaport() {
   dpCache.at = 0;
   const all = await dpProducts();
   const ff = all.filter((x) => x.game === "freefire");
-  const list = ff.filter((x) => DP_REGION.test(String(x.region)) && Number(x.price) > 0);
-  if (!list.length) throw new Error("ما في باقات للشرق الأوسط. المناطق الموجودة: " + [...new Set(ff.map((x) => x.region))].join(", "));
-  return {
-    id: DP_GROUP, kind: "topup", name: "Free Fire (Middle East)", needsServer: false, servers: null, section: "games", image: null,
-    packages: list.map((x) => ({ id: "d:" + x.sku, ref: x.sku, name: dpName(x), cost: Number(x.price) }))
-      .sort((a, b) => a.cost - b.cost)
-  };
+  // مجموعة لكل سيرفر. غير الشرق الأوسط بيضل مخفي لحتى الأدمن يظهره
+  const regions = new Map();
+  for (const x of ff) {
+    const region = String(x.region || "").trim();
+    if (!region || !(Number(x.price) > 0)) continue;
+    const mena = DP_REGION.test(region);
+    const id = mena ? DP_GROUP : "d:freefire-" + region.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    if (!regions.has(id)) {
+      regions.set(id, { id, kind: "topup", name: `Free Fire (${mena ? "Middle East" : clean(region, 40)})`, needsServer: false, servers: null, section: "games", image: null, packages: [] });
+    }
+    regions.get(id).packages.push({ id: "d:" + x.sku, ref: x.sku, name: dpName(x), cost: Number(x.price) });
+  }
+  if (!regions.size) throw new Error("ما في باقات فري فاير حالياً");
+  for (const g of regions.values()) g.packages.sort((a, b) => a.cost - b.cost);
+  return [...regions.values()];
 }
 
 // ===== المزامنة: سحب كل الألعاب والبطاقات من G2Bulk =====
@@ -433,7 +442,7 @@ async function doSync() {
     if (skipped) notes.push(`${skipped} لعبة تحتاج بيانات دخول أو اسم شخصية، ما انضافت`);
   } catch (err) {
     notes.push("تعذر جلب الألعاب: " + err.message);
-    groups.push(...cat.groups.filter((g) => g.kind === "topup" && g.id !== DP_GROUP));
+    groups.push(...cat.groups.filter((g) => g.kind === "topup" && !isDp(g.id)));
   }
 
   try {
@@ -456,11 +465,10 @@ async function doSync() {
   }
 
   if (DONAPORT_API_KEY) {
-    try { groups.push(await loadDonaport()); }
+    try { groups.push(...await loadDonaport()); }
     catch (err) {
       notes.push("Donaport: " + err.message);
-      const old = previous.get(DP_GROUP);
-      if (old) groups.push(old);
+      groups.push(...cat.groups.filter((g) => isDp(g.id)));
     }
   }
   // نفس صورة واسم فري فاير اللي كانوا قبل (من G2Bulk)
@@ -481,6 +489,8 @@ function refund(db, order) {
   if (!user) throw new HttpError(404, "المستخدم غير موجود");
   user.balance = Number((Number(user.balance || 0) + Number(order.price)).toFixed(2));
   order.status = "refunded";
+  order.refundedAt = new Date().toISOString();
+  order.refundAfter = user.balance;
 }
 
 async function sendToG2Bulk(order) {
@@ -743,6 +753,24 @@ app.get("/api/bootstrap", (req, res) => {
   });
 });
 
+// سجل المحفظة: كل حركة على رصيد الزبون. الرصيد قبل/بعد بيطلع بس للحركات يلي انحفظ رصيدها وقتها
+app.get("/api/wallet", (req, res) => {
+  const db = readDb();
+  const user = userFromToken(db, (req.get("authorization") || "").replace(/^Bearer /, ""));
+  if (!user) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
+  const items = [];
+  for (const o of db.orders.filter((x) => x.userId === user.id)) {
+    items.push({ type: "order", title: o.packageName, amount: -Number(o.price), after: o.balanceAfter ?? null, at: o.createdAt });
+    if (o.status === "refunded") items.push({ type: "refund", title: o.packageName, amount: Number(o.price), after: o.refundAfter ?? null, at: o.refundedAt || o.createdAt });
+  }
+  for (const d of db.depositRequests.filter((x) => x.userId === user.id && x.status === "approved")) {
+    items.push({ type: "pay", title: "إيداع شام كاش", amount: Number(d.amount), after: d.balanceAfter ?? null, at: d.approvedAt || d.createdAt });
+  }
+  for (const a of user.adjustments || []) items.push({ type: "pay", title: "تعديل من الإدارة", amount: a.amount, after: a.balanceAfter, at: a.at });
+  items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  res.json({ balance: Number(user.balance || 0), items });
+});
+
 app.get("/api/packages", (req, res) => {
   const db = readDb();
   if (!userFromToken(db, (req.get("authorization") || "").replace(/^Bearer /, ""))) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
@@ -811,19 +839,19 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
   const found = findItem(db, packageId);
   if (!found || found.group.kind !== "topup") return res.json({ ok: true, name: null });
   const id = String(playerId || "").trim();
-  if (!validPlayer(found.group, id) || (found.group.id === DP_GROUP && !/^\d{6,15}$/.test(id))) throw new HttpError(400, "Player ID غير صحيح");
+  if (!validPlayer(found.group, id) || (isDp(found.group.id) && !/^\d{6,15}$/.test(id))) throw new HttpError(400, "Player ID غير صحيح");
   // الرفض القاطع فقط للألعاب المعروف أن فحصها موثوق
   const strict = NUMERIC_RE.test(found.group.name);
-  if (found.group.id === DP_GROUP) {
+  if (isDp(found.group.id)) {
     let check = null;
     try { check = await dp("/validate", { sku: found.item.ref, uid: id }); }
     catch (err) { console.error("Donaport check:", err.message); }
     if (check && !check.valid && ["invalid_uid", "region_unsupported"].includes(check.code)) {
-      throw new HttpError(400, check.code === "region_unsupported" ? "الحساب مو على سيرفر الشرق الأوسط" : "Player ID غير موجود");
+      throw new HttpError(400, check.code === "region_unsupported" ? "الحساب مو على هالسيرفر" : "Player ID غير موجود");
     }
     let name = check?.player_name || null;
     // إذا Donaport ما رجّع الاسم منجيبه من G2Bulk (فحص بس، ما في شراء)
-    const g2ff = !name && G2BULK_API_KEY && cat.groups.find((g) => g.id !== DP_GROUP && g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name));
+    const g2ff = !name && found.group.id === DP_GROUP && G2BULK_API_KEY && cat.groups.find((g) => !isDp(g.id) && g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name));
     if (g2ff) {
       try {
         const r = await g2("/v1/games/checkPlayerId", { body: { game: g2ff.code, user_id: id } });
@@ -865,7 +893,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     let cleanServer = "";
     if (!voucher) {
       cleanPlayerId = String(playerId || "").trim();
-      if (!validPlayer(group, cleanPlayerId) || (group.id === DP_GROUP && !/^\d{6,15}$/.test(cleanPlayerId))) throw new HttpError(400, "Player ID غير صحيح");
+      if (!validPlayer(group, cleanPlayerId) || (isDp(group.id) && !/^\d{6,15}$/.test(cleanPlayerId))) throw new HttpError(400, "Player ID غير صحيح");
       if (group.needsServer) {
         cleanServer = clean(serverId, 40);
         const valid = group.servers ? Object.values(group.servers).map(String).includes(cleanServer) : cleanServer.length > 0;
@@ -880,7 +908,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     }
     user.balance = Number((current - total).toFixed(2));
 
-    const created = Array.from({ length: qty }, () => ({
+    const created = Array.from({ length: qty }, (_, i) => ({
       id: "ORD-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex"),
       userId: user.id,
       playerId: cleanPlayerId,
@@ -890,8 +918,9 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       packageName: `${item.name} — ${group.name}`,
       quantity: 1,
       price: unit,
+      balanceAfter: Number((current - unit * (i + 1)).toFixed(2)),
       status: "sending",
-      g2: group.id === DP_GROUP ? { dp: item.ref } : voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
+      g2: isDp(group.id) ? { dp: item.ref } : voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
@@ -948,7 +977,7 @@ app.get("/api/admin/overview", checkAdminPass, route(async (req, res) => {
     depositRequests: db.depositRequests,
     orders: db.orders,
     categories: SECTIONS,
-    groups: cat.groups.map((g) => ({ id: g.id, section: g.section, name: g.name, count: g.packages.length, hidden: !sellable(db, g).length, provider: g.id === DP_GROUP ? "dp" : "g2", ff: g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name) })),
+    groups: cat.groups.map((g) => ({ id: g.id, section: g.section, name: g.name, count: g.packages.length, hidden: !sellable(db, g).length, provider: isDp(g.id) ? "dp" : "g2", freefire: g.kind === "topup" && /free ?fire/i.test(g.name), ff: g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name) })),
     rate: db.rate || null,
     margin: db.margin,
     dpMargin: db.dpMargin || db.margin,
@@ -1043,6 +1072,8 @@ app.post("/api/admin/users/:id/balance", checkAdminPass, route(async (req, res) 
     const user = findUser(db, req.params.id);
     if (Number(user.balance || 0) !== Number(expected)) throw new HttpError(409, "تغير رصيد الزبون، اضغط تحديث وأعد المحاولة");
     console.log(`ADMIN balance ${user.id}: ${user.balance} -> ${value}`);
+    const change = Number((value - Number(user.balance || 0)).toFixed(2));
+    if (change) (user.adjustments ||= []).push({ amount: change, balanceAfter: value, at: new Date().toISOString() });
     user.balance = value;
   });
   res.json({ ok: true });
@@ -1099,6 +1130,7 @@ app.post("/api/admin/deposits/:id/approve", checkAdminPass, route(async (req, re
     if (!user) throw new HttpError(404, "المستخدم غير موجود");
     user.balance = Number((Number(user.balance || 0) + Number(dep.amount)).toFixed(2));
     dep.status = "approved";
+    dep.balanceAfter = user.balance;
     dep.approvedAt = new Date().toISOString();
     return { balance: user.balance, request: dep };
   });

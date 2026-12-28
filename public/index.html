@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M.G Store 🏴🏴 — متجر رقمي</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=12">
+<link rel="stylesheet" href="/style.css?v=16">
 <style>
 .pkg small{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .bar .muted{white-space:pre-line;line-height:1.45}
@@ -29,6 +29,7 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 .tag.bad{color:#f87171}
 .toast{z-index:40}
 </style>
+<meta name="color-scheme" content="dark">
 </head>
 <body>
 <div class="toast" id="toast" role="status" hidden></div>
@@ -67,11 +68,15 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 
   <main class="wrap">
     <div data-view="shop">
-      <div class="banner"><h1>M.G Store</h1><p>ألعاب • تطبيقات • ذكاء اصطناعي • بطاقات رقمية</p></div>
-      <div class="notice" id="hello"></div>
+      <div class="notice" id="hello" hidden></div>
       <a class="tg" id="tgLink" target="_blank" rel="noopener" hidden>الشراء عبر تلغرام <span>ربط</span></a>
       <div class="search-wrap"><input class="input" id="searchInput" type="search" placeholder="بحث"></div>
-      <div id="home"><div class="cat-grid" id="categories"></div></div>
+      <div id="home">
+        <h3 class="sec" id="featTitle" hidden>ألعابك المفضلة</h3>
+        <div class="bento" id="featured"></div>
+        <h3 class="sec">الأقسام</h3>
+        <div class="cat-grid" id="categories"></div>
+      </div>
       <div class="game-grid" id="results" hidden></div>
     </div>
 
@@ -120,13 +125,30 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
       </div>
     </div>
 
+    <div data-view="statement" hidden>
+      <h2 class="w-title">المحفظة</h2>
+      <div class="w-cards">
+        <div class="w-card now"><b dir="ltr" id="wNow">$0.00</b><span>رصيدك الحالي</span></div>
+        <div class="w-card spent"><b dir="ltr" id="wSpent">$0.00</b><span>اجمالي مشتريات</span></div>
+        <div class="w-card paid"><b dir="ltr" id="wPaid">$0.00</b><span>اجمالي الدفعات</span></div>
+      </div>
+      <div class="w-dates">
+        <label>من<input type="date" id="wFrom"></label>
+        <label>الى<input type="date" id="wTo"></label>
+      </div>
+      <button type="button" class="w-search" id="wSearch" aria-label="بحث بين التاريخين"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14M20 20l-4-4"/></svg></button>
+      <div class="w-tabs" id="wTabs"></div>
+      <div class="w-total" id="wTotal"></div>
+      <div id="wList"></div>
+    </div>
+
     <div data-view="orders" hidden><div class="card"><h2>طلباتي</h2><div id="orders"></div></div></div>
     <div data-view="deposits" hidden><div class="card"><h2>طلبات الإيداع</h2><div id="deposits"></div></div></div>
   </main>
 
   <nav class="dock">
     <button type="button" data-page="shop" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>الرئيسية</button>
-    <button type="button" data-page="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17v13H3zM3 7l13-4v4M15 13h2"/></svg>المحفظة</button>
+    <button type="button" data-page="statement"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17v13H3zM3 7l13-4v4M15 13h2"/></svg>المحفظة</button>
     <button type="button" data-page="deposits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 2"/></svg>الإيداعات</button>
     <button type="button" data-page="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h3l3 11h9l3-8H7M10 20h.01M17 20h.01"/></svg>طلباتي</button>
     <button type="button" id="dockSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14M20 20l-4-4"/></svg>بحث</button>
@@ -197,10 +219,12 @@ function show(name) {
 function page(name) {
   if (history.state?.page !== name) history.pushState({ page: name }, "");
   show(name);
+  if (name === "statement") loadWallet();
 }
 onpopstate = (e) => {
   const name = e.state?.page || "shop";
   show(name === "catalog" && !currentGroup ? "shop" : name);
+  if (name === "statement") loadWallet();
 };
 function menu(open) { $("drawer").classList.toggle("open", open); $("shade").hidden = !open && $("sheet").hidden; }
 function logout() { localStorage.removeItem(KEY); location.reload(); }
@@ -227,13 +251,26 @@ const rank = (g) => ({ freefire: 0, pubg: 1 })[kindOf(g.name)] ?? 2;
 const sorted = (list) => [...list].sort((a, b) => rank(a) - rank(b));
 let packages = [], currentGroup = null;
 
+// صورة اللعبة من المزود. سيرفرات فري فاير يلي ما إلها صورة بتاخد صورة فري فاير
+const imageOf = (g) => g.image || (/free ?fire/i.test(g.name) ? state.groups.find((x) => x.image && /free ?fire/i.test(x.name))?.image : "") || "";
 const tile = (g) => `<button type="button" class="game-card" data-group="${esc(g.id)}">
-    <div class="game-ico">${mediaHtml(g.image, artOf(g), g.name)}</div>
+    <div class="game-ico">${mediaHtml(imageOf(g), artOf(g), g.name)}</div>
     <div class="game-name">${esc(g.name)}</div>
   </button>`;
 
 function renderShop() {
   const groups = state.groups || [];
+  // المميزين فوق: بيظهر بس الموجود فعلاً بالمتجر، وفري فاير أكبر وحدة
+  const featured = [["freefire", /free ?fire/i, "فري فاير"], ["pubg", /pubg ?mobile|ببجي/i, "ببجي"], ["jawaker", /jawaker|جواكر/i, "جواكر"]]
+    .map(([art, re, title]) => {
+      const list = state.groups.filter((g) => re.test(g.name));
+      const g = list.find((x) => x.section === "games") || list[0];
+      const pic = g && (imageOf(g) || list.map(imageOf).find(Boolean));
+      return g && `<button type="button" class="feat ${art}${pic ? " photo" : ""}" data-group="${esc(g.id)}"><img src="${esc(pic || `/img/feat-${art}.svg`)}" data-fallback="/img/feat-${art}.svg" alt=""><b>${title}</b></button>`;
+    }).filter(Boolean);
+  $("featured").innerHTML = featured.join("");
+  $("featured").className = "bento n" + featured.length;
+  $("featTitle").hidden = !featured.length;
   $("categories").innerHTML = state.categories.map((c) => {
     const count = groups.filter((g) => g.section === c.id).length;
     return count ? `<button type="button" class="cat-card" data-cat="${esc(c.id)}"><div class="cat-ico">${mediaHtml("", c.id, c.name)}</div><div class="cat-title">${esc(c.name)}</div></button>` : "";
@@ -256,7 +293,7 @@ function search() {
 function renderPackages() {
   $("packages").innerHTML = packages.map((p) => {
     const note = p.type === "code_delivery" ? (p.stockCount > 0 ? " · كود فوري" : " · نفد") : "";
-    return `<button type="button" class="pkg" data-id="${esc(p.id)}"><div class="pkg-thumb">${mediaHtml(currentGroup.image, artOf(currentGroup), p.name)}</div><div>${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)}${note}</small></div></button>`;
+    return `<button type="button" class="pkg" data-id="${esc(p.id)}"><div class="pkg-thumb">${mediaHtml(imageOf(currentGroup), artOf(currentGroup), p.name)}</div><div>${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)}${note}</small></div></button>`;
   }).join("") || '<p class="muted">لا توجد باقات متاحة حالياً.</p>';
 }
 
@@ -312,6 +349,36 @@ async function load() {
     return `<div class="row"><div><b>$${Number(d.amount).toFixed(2)}</b><div class="muted">${d.amountSyp ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س · " : ""}${esc(d.txRef)} · ${when(d.createdAt)}</div></div><span class="tag ${kind}">${text}</span></div>`;
   }).join("") || '<p class="muted">لا توجد طلبات إيداع بعد.</p>';
 }
+// صفحة المحفظة
+let wallet = { balance: 0, items: [] }, wTab = "all";
+const W_TABS = [["all", "الكل"], ["order", "طلبات"], ["refund", "مسترجع الطلبات"], ["pay", "الدفعات"]];
+const money = (n) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(2);
+const day = (d) => { const x = new Date(d); return [x.getFullYear(), x.getMonth() + 1, x.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); };
+const sum = (list) => list.reduce((t, i) => t + i.amount, 0);
+async function loadWallet() {
+  try { wallet = await api("/api/wallet"); } catch (e) { return toast(e.message); }
+  if (!$("wFrom").value) $("wFrom").value = day(wallet.items.at(-1)?.at || Date.now());
+  if (!$("wTo").value || $("wTo").value === $("wTo").dataset.auto) $("wTo").value = $("wTo").dataset.auto = day(Date.now());
+  drawWallet();
+}
+function drawWallet() {
+  const all = wallet.items;
+  $("wNow").textContent = money(wallet.balance);
+  $("wSpent").textContent = money(-sum(all.filter((i) => i.type === "order" || i.type === "refund")));
+  $("wPaid").textContent = money(sum(all.filter((i) => i.type === "pay" && i.amount > 0)));
+  const from = $("wFrom").value, to = $("wTo").value;
+  const range = all.filter((i) => (!from || day(i.at) >= from) && (!to || day(i.at) <= to));
+  $("wTabs").innerHTML = W_TABS.map(([id, name]) => `<button type="button" data-tab="${id}" class="${id === wTab ? "on" : ""}">${name} <small>${range.filter((i) => id === "all" || i.type === id).length}</small></button>`).join("");
+  const list = range.filter((i) => wTab === "all" || i.type === wTab);
+  $("wTotal").innerHTML = `اجمالي : <span dir="ltr">${money(sum(list))}</span>`;
+  $("wList").innerHTML = list.map((i) => {
+    const out = i.amount < 0;
+    const before = i.after == null ? "" : `<div class="w-change" dir="ltr"><s>${(i.after - i.amount).toFixed(2)}</s> - <em>${Number(i.after).toFixed(2)}</em></div>`;
+    return `<div class="w-row"><i class="${out ? "out" : "in"}">${out ? "↗" : "↙"}</i><div class="w-info"><b>${esc(i.title)}</b><span>${esc(when(i.at))}</span></div><div class="w-amount"><b dir="ltr">${money(i.amount)}</b>${before}</div></div>`;
+  }).join("") || '<p class="muted">ما في حركات بهل الفترة.</p>';
+}
+$("wSearch").onclick = loadWallet;
+$("wTabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) { wTab = b.dataset.tab; drawWallet(); } };
 // حالة الطلبات والإيداعات بتتحدث لحالها
 setInterval(() => {
   if (!state || document.hidden) return;
@@ -325,7 +392,7 @@ function update() {
   const topup = packages[0]?.type === "id_topup";
   $("deliveryCard").hidden = !topup;
   $("qtyCard").hidden = !p;
-  $("deliveryHint").textContent = !packages.length ? "" : topup ? "الشحن مباشر على الـ ID." : "الكود بيوصلك بصفحة (طلباتي) بعد تأكيد الشراء.";
+  $("deliveryHint").textContent = !packages.length ? "" : topup ? "الشحن مباشر على الـ ID." + (/free ?fire/i.test(currentGroup.name) ? " تأكد إنو حسابك على نفس السيرفر المكتوب بالاسم." : "") : "الكود بيوصلك بصفحة (طلباتي) بعد تأكيد الشراء.";
   const first = packages[0];
   if (topup) {
     $("playerId").inputMode = /free ?fire|pubg mobile|mobile legends|genshin/i.test(currentGroup.name) ? "numeric" : "text";
@@ -385,6 +452,13 @@ $("wallet").onclick = () => { page("pay"); load(); };
 document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => { page(b.dataset.page); load(); });
 document.querySelectorAll("[data-back]").forEach((b) => b.onclick = () => history.back());
 
+// إذا صورة المزود ما فتحت منرجع للرمز
+$("featured").addEventListener("error", (e) => {
+  const img = e.target;
+  if (!img.dataset.fallback) return;
+  img.parentElement.classList.remove("photo");
+  img.src = img.dataset.fallback; delete img.dataset.fallback;
+}, true);
 $("app").addEventListener("click", (e) => {
   const group = e.target.closest("[data-group]");
   if (group) return openGroup(group.dataset.group);
