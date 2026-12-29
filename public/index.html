@@ -63,7 +63,8 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
     <button data-page="pay" style="--c:#fbbf24"><i><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M12 10v6M9 13h6M7 6l9-3 1 3"/></svg></i>شحن الرصيد (شام كاش)</button>
     <button data-page="orders" style="--c:#38bdf8"><i><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></i>طلباتي</button>
     <button data-page="deposits" style="--c:#a78bfa"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>طلبات الإيداع</button>
-    <button id="logout" style="--c:#f87171"><i><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg></i>تسجيل خروج</button>
+    <button data-page="account" id="passwordBtn" style="--c:#94a3b8" hidden><i><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></i>تغيير كلمة المرور</button>
+    <button id="logout" style="--c:#f87171"><i><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg></i>تسجيل خروج (كل الأجهزة)</button>
   </nav>
 
   <main class="wrap">
@@ -142,7 +143,19 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
       <div id="wList"></div>
     </div>
 
-    <div data-view="orders" hidden><div class="card"><h2>طلباتي</h2><div id="orders"></div></div></div>
+    <div data-view="orders" hidden><div class="card"><h2>طلباتي</h2>
+      <div class="notice" id="pendingNote" role="status" hidden></div>
+      <div class="notice" id="ordersStale" role="status" hidden></div>
+      <button type="button" class="btn ghost" id="retryOrders" hidden>تحديث الطلبات</button>
+      <div id="orders"></div></div></div>
+    <div data-view="account" hidden>
+      <form class="card" id="passForm"><h2>تغيير كلمة المرور</h2>
+        <input class="input" id="oldPass" type="password" placeholder="كلمة المرور الحالية" autocomplete="current-password" required>
+        <input class="input" id="newPass" type="password" placeholder="كلمة المرور الجديدة (8 أحرف على الأقل)" autocomplete="new-password" minlength="8" maxlength="128" required>
+        <p class="muted">بعد التغيير بيطلع حسابك من كل الأجهزة التانية.</p>
+        <button class="btn" id="passBtn">حفظ</button>
+      </form>
+    </div>
     <div data-view="deposits" hidden><div class="card"><h2>طلبات الإيداع</h2><div id="deposits"></div></div></div>
   </main>
 
@@ -192,21 +205,28 @@ function toast(msg) {
   clearTimeout(window.t); window.t = setTimeout(() => $("toast").hidden = true, 4500);
 }
 async function api(url, body) {
-  let res;
+  let res, data = null;
+  // مهلة حتى ما يضل الزر معلّق إذا النت انقطع بصمت
+  const signal = AbortSignal.timeout ? AbortSignal.timeout(url === "/api/orders" ? 45000 : 30000) : undefined;
+  const token = localStorage.getItem(KEY);
   try {
     res = await fetch(url, body
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      : { headers: { Authorization: "Bearer " + localStorage.getItem(KEY) } });
-  } catch { throw new Error("ما في اتصال، تأكد من النت وجرّب مرة تانية"); }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(data.error || "حدث خطأ"); e.status = res.status; throw e; }
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }
+      : { headers: { Authorization: "Bearer " + token }, signal });
+    data = await res.json();
+  } catch { if (!res || res.ok) throw new Error("ما في اتصال، تأكد من النت وجرّب مرة تانية"); }
+  if (!res.ok) {
+    // الجلسة انلغت (خروج من جهاز تاني أو تغيير كلمة المرور)
+    if (res.status === 401 && token && token === localStorage.getItem(KEY) && !["/api/auth/login", "/api/auth/google"].includes(url)) dropSession();
+    const e = new Error(data?.error || "حدث خطأ"); e.status = res.status; throw e;
+  }
   return data;
 }
 async function run(button, task) {
   if (button.disabled) return;
   button.disabled = true;
   try { await task(); } catch (e) { toast(e.message); }
-  button.disabled = button.id === "deposit" && !state?.payment.rate;
+  button.disabled = button.id === "deposit" && !state?.payment?.rate;
   if (button.id === "buy" && currentGroup) update();
 }
 
@@ -217,6 +237,7 @@ function show(name) {
   menu(false); closeSheet(false); scrollTo(0, 0);
 }
 function page(name) {
+  if (history.state?.page === "orders" && name !== "orders") note("pendingNote", "");
   if (history.state?.page !== name) history.pushState({ page: name }, "");
   show(name);
   if (name === "statement") loadWallet();
@@ -227,7 +248,46 @@ onpopstate = (e) => {
   if (name === "statement") loadWallet();
 };
 function menu(open) { $("drawer").classList.toggle("open", open); $("shade").hidden = !open && $("sheet").hidden; }
-function logout() { localStorage.removeItem(KEY); location.reload(); }
+function dropSession() { localStorage.removeItem(KEY); location.reload(); }
+async function logout() {
+  try { await api("/api/auth/logout", { userId: localStorage.getItem(KEY) }); }
+  catch (e) {
+    if (!confirm("ما قدرنا نلغي الدخول من السيرفر (" + e.message + ").\nتطلع من هالجهاز بس؟ الأفضل تجرّب لما يرجع النت.")) return;
+  }
+  dropSession();
+}
+
+// شراء ما وصلنا جوابه: منحفظه حتى لو الصفحة تسكرت
+const PENDING = "mg_pending";
+let buying = false;
+// قائمة مو خانة وحدة: تبويبين مفتوحين ما بيمسحوا شغل بعض
+const allPending = () => { try { const l = JSON.parse(localStorage.getItem(PENDING)); return Array.isArray(l) ? l : []; } catch { return []; } };
+const getPending = () => allPending().filter((p) => p.user === state?.user.id);
+const savePending = (list) => { try { list.length ? localStorage.setItem(PENDING, JSON.stringify(list.slice(-20))) : localStorage.removeItem(PENDING); } catch {} };
+const putPending = (entry) => savePending([...allPending().filter((p) => p.rid !== entry.rid), entry]);
+const dropPending = (rid) => savePending(allPending().filter((p) => p.rid !== rid));
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+function note(id, text) { $(id).textContent = text; $(id).hidden = !text; }
+// بتنادى بعد ما تنقرا الطلبات من السيرفر بنجاح
+function checkPending() {
+  if (buying) return;
+  const list = getPending();
+  if (!list.length) return;
+  const onOrders = history.state?.page === "orders";
+  const done = [];
+  let missing = false;
+  for (const pending of list) {
+    const found = state.myOrders.find((o) => o.requestId === pending.rid);
+    if (found) {
+      // ما منمسحه قبل ما يشوفه: إذا الزبون بصفحة تانية، زر الشراء بيوديه على (طلباتي) أول
+      if (!onOrders) putPending({ ...pending, seen: false });
+      else { dropPending(pending.rid); done.push(found); }
+    } else if (onOrders) { putPending({ ...pending, seen: true }); missing = true; }
+  }
+  if (missing) note("pendingNote", "طلبك الأخير مو موجود بالقائمة. فيك تعيد الشراء، وإذا طلعت نفس الباقة والكمية والحساب ما بينحسب مرتين.");
+  else if (done.length) note("pendingNote", done.every((o) => o.status === "refunded") ? "طلبك الأخير وصل بس فشل، ورجع المبلغ لرصيدك." : "✅ طلبك الأخير وصل وموجود تحت. لا تشتريه مرة تانية.");
+}
+
 const remember = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const recall = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
 
@@ -324,8 +384,14 @@ const ORDER_STATUS = { done: ["تم التسليم", "ok"], refunded: ["فشل �
 const when = (d) => d ? new Date(d).toLocaleString("ar-SY", { dateStyle: "short", timeStyle: "short" }) : "";
 
 async function load() {
-  try { state = await api("/api/bootstrap"); }
-  catch (e) { if (e.status === 401) return logout(); return toast(e.message); }
+  try { state = await api("/api/bootstrap" + (localStorage.getItem(PENDING) ? "?fresh=1" : "")); }
+  catch (e) {
+    note("ordersStale", "⚠️ ما قدرنا نحدّث الطلبات، يمكن القائمة قديمة. لا تعيد الشراء قبل ما تتحدث.");
+    $("retryOrders").hidden = false;
+    toast(e.message); return false;
+  }
+  note("ordersStale", ""); $("retryOrders").hidden = true;
+  $("passwordBtn").hidden = state.user.provider !== "local";
   $("auth").hidden = true; $("app").hidden = false;
   $("balance").textContent = Number(state.user.balance).toFixed(2);
   $("hello").textContent = "أهلاً " + state.user.name + "، نورت المتجر";
@@ -348,6 +414,8 @@ async function load() {
     const [text, kind] = depStatus[d.status] || ["قيد المراجعة", ""];
     return `<div class="row"><div><b>$${Number(d.amount).toFixed(2)}</b><div class="muted">${d.amountSyp ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س · " : ""}${esc(d.txRef)} · ${when(d.createdAt)}</div></div><span class="tag ${kind}">${text}</span></div>`;
   }).join("") || '<p class="muted">لا توجد طلبات إيداع بعد.</p>';
+  checkPending();
+  return true;
 }
 // صفحة المحفظة
 let wallet = { balance: 0, items: [] }, wTab = "all";
@@ -383,7 +451,7 @@ $("wTabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) {
 setInterval(() => {
   if (!state || document.hidden) return;
   const open = state.myOrders?.some((o) => ["sending", "processing", "review"].includes(o.status)) || state.myDeposits?.some((d) => d.status === "pending");
-  if (open && ["orders", "deposits"].includes(history.state?.page)) load();
+  if ((open || getPending().length) && ["orders", "deposits"].includes(history.state?.page)) load();
 }, 8000);
 
 function update() {
@@ -411,7 +479,7 @@ function update() {
   qty = Math.min(qty, maxQty(p));
   const total = p.price * qty;
   const short = total - Number(state.user.balance) > 0.001;
-  $("buy").disabled = p.type === "code_delivery" && !(p.stockCount > 0);
+  $("buy").disabled = buying || (p.type === "code_delivery" && !(p.stockCount > 0));
   $("buy").textContent = short ? "اشحن رصيدك" : "شراء";
   $("qty").textContent = qty;
   $("total").textContent = "$" + total.toFixed(2);
@@ -448,6 +516,16 @@ $("sheetOk").onclick = () => closeSheet(true);
 $("sheetNo").onclick = () => closeSheet(false);
 onkeydown = (e) => { if (e.key === "Escape") { menu(false); closeSheet(false); } };
 $("logout").onclick = logout;
+$("retryOrders").onclick = () => run($("retryOrders"), load);
+$("passForm").onsubmit = (e) => {
+  e.preventDefault();
+  run($("passBtn"), async () => {
+    const data = await api("/api/auth/password", { userId: localStorage.getItem(KEY), current: $("oldPass").value, next: $("newPass").value });
+    localStorage.setItem(KEY, data.user.id);
+    $("oldPass").value = $("newPass").value = "";
+    page("shop"); toast("تغيرت كلمة المرور ✅");
+  });
+};
 $("wallet").onclick = () => { page("pay"); load(); };
 document.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => { page(b.dataset.page); load(); });
 document.querySelectorAll("[data-back]").forEach((b) => b.onclick = () => history.back());
@@ -526,9 +604,21 @@ $("playerId").oninput = () => {
 $("serverSelect").onchange = $("serverInput").oninput = () => $("playerId").oninput();
 
 $("buy").onclick = () => run($("buy"), async () => {
+  if (buying) return;
+  if (getPending().some((x) => !x.seen)) {
+    toast("شوف (طلباتي) أول، طلبك السابق يمكن وصل");
+    page("orders"); await load(); return;
+  }
   const p = packages.find((x) => x.id === selected);
   if (!p) return toast("اختر باقة أولاً");
   if (p.price * qty - Number(state.user.balance) > 0.001) { page("pay"); return; }
+  // القفل: الضغط على باقة أو كمية وقت الإرسال ما بيرجّع يفعّل الزر
+  buying = true;
+  try { await purchase(p, currentGroup, qty); }
+  finally { buying = false; update(); }
+});
+
+async function purchase(p, group, count) {
   let playerId = "", serverId = "", player = null;
 
   if (p.type === "id_topup") {
@@ -539,28 +629,53 @@ $("buy").onclick = () => run($("buy"), async () => {
     clearTimeout(checkTimer);
     player = await checkPlayer(playerId);
   }
+  // إذا الزبون غيّر الباقة أو الحساب وقت التحقق منوقف
+  if (selected !== p.id || qty !== count || (playerId && (readPlayerId() !== playerId || readServer() !== serverId))) return;
   const ok = await ask([
-    ["المنتج", currentGroup.name], ["الباقة", p.name], ["الكمية", qty > 1 ? String(qty) : ""],
-    ["اللاعب", player?.name], ["ID", playerId], ["المبلغ", `$${(p.price * qty).toFixed(2)}`]
+    ["المنتج", group.name], ["الباقة", p.name], ["الكمية", count > 1 ? String(count) : ""],
+    ["اللاعب", player?.name], ["ID", playerId], ["المبلغ", `$${(p.price * count).toFixed(2)}`]
   ], "تأكيد الشراء");
   if (!ok) return;
 
+  // إعادة نفس الشراء بعد انقطاع بتستعمل نفس الرقم، فالسيرفر ما بيخصم مرتين
+  const sig = JSON.stringify([p.id, playerId, serverId, count]);
+  const previous = getPending().find((x) => x.sig === sig);
+  const reused = Boolean(previous);
+  const rid = previous?.rid || newId();
+  putPending({ user: state.user.id, rid, sig, seen: false });
+  note("pendingNote", "");
+
+  let res;
   try {
-    const res = await api("/api/orders", { userId: localStorage.getItem(KEY), packageId: p.id, playerId, serverId, quantity: qty, price: p.price });
-    if (playerId) remember("mg_pid:" + currentGroup.id, playerId);
-    qty = 1; selected = null; update();
-    await load();
-    page("orders");
-    toast(res.deliveredCodes?.length ? "تم التسليم! الكود بطلباتك" : "تم استلام طلبك ✅");
-    if (!res.deliveredCodes?.length) setTimeout(load, 3000);
+    res = await api("/api/orders", { userId: localStorage.getItem(KEY), packageId: p.id, playerId, serverId, quantity: count, price: p.price, requestId: rid });
+    if (!res?.ok) throw new Error("رد غير مفهوم");
   } catch (e) {
-    if (e.status === 409) { await load(); await fetchPackages(); }
-    throw e;
+    // رفض واضح من السيرفر = ما انعمل طلب
+    if ([400, 404, 409].includes(e.status) || (!reused && [401, 429].includes(e.status))) {
+      dropPending(rid);
+      if (e.status === 409 && currentGroup === group) { await load(); await fetchPackages(); }
+      throw e;
+    }
+    buying = false;
+    page("orders");
+    note("pendingNote", "⚠️ انقطع الاتصال وما منعرف إذا طلبك وصل. شوف القائمة قبل ما تشتري مرة تانية.");
+    await load();
+    return toast("ما وصلنا الجواب، راجع (طلباتي)");
   }
-});
+  dropPending(rid);
+  if (playerId) remember("mg_pid:" + group.id, playerId);
+  qty = 1; selected = null;
+  page("orders");
+  await load();
+  toast(res.duplicate ? "هالطلب وصلنا من قبل، ما انخصم مرتين" :
+    !res.deliveredCodes?.length ? "تم استلام طلبك ✅" :
+    res.deliveredCodes.length < count ? `وصل ${res.deliveredCodes.length} من ${count}، شوف طلباتك` : "تم التسليم! الكود بطلباتك");
+  if (!res.deliveredCodes?.length) setTimeout(load, 3000);
+}
 
 $("deposit").onclick = () => run($("deposit"), async () => {
-  await api("/api/deposits", { userId: localStorage.getItem(KEY), amount: $("amount").value, txRef: $("txRef").value, rate: state.payment.rate });
+  try { await api("/api/deposits", { userId: localStorage.getItem(KEY), amount: $("amount").value, txRef: $("txRef").value, rate: state.payment.rate }); }
+  catch (e) { if (e.status === 409) await load(); throw e; } // سعر الصرف تغير: منحدثه
   $("amount").value = $("txRef").value = ""; $("converted").textContent = "";
   await load(); page("deposits"); toast("تم إرسال الطلب");
 });

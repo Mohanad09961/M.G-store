@@ -245,7 +245,7 @@ function sign(payload) {
 }
 
 function createToken(user) {
-  const payload = Buffer.from(JSON.stringify({ u: user.id, c: user.createdAt, e: Date.now() + 30 * 24 * 3600 * 1000 })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ u: user.id, c: user.createdAt, v: user.sv || 0, e: Date.now() + 30 * 24 * 3600 * 1000 })).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
 
@@ -255,13 +255,19 @@ function safeEqual(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+// أي قيمة غير نص أو رقم بتنحسب فاضية
+const text = (v) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+
 function userFromToken(db, token) {
-  const [payload, sig] = String(token || "").split(".");
+  const [payload, sig] = text(token).split(".");
   if (!payload || !sig || !safeEqual(sig, sign(payload))) return null;
-  const { u, c, e } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  const { u, c, v, e } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
   if (Date.now() > e) return null;
-  return db.users.find((x) => x.id === u && x.createdAt === c) || null;
+  // v = رقم الجلسة: كل ما زاد بتبطل كل التوكنات القديمة
+  return db.users.find((x) => x.id === u && x.createdAt === c && (x.sv || 0) === (v || 0)) || null;
 }
+
+const endSessions = (user) => { user.sv = (user.sv || 0) + 1; };
 
 function session(user) {
   return { ...safeUser(user), id: createToken(user) };
@@ -328,7 +334,7 @@ function checkAdminPass(req, res, next) {
 async function verifyGoogleCredential(credential) {
   if (!credential) throw new Error("رمز غوغل مفقود");
   const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`;
-  const resp = await fetch(url);
+  const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!resp.ok) throw new Error("فشل التحقق من حساب غوغل");
   const payload = await resp.json();
   if (GOOGLE_CLIENT_ID && payload.aud !== GOOGLE_CLIENT_ID) {
@@ -695,6 +701,7 @@ async function pollVoucher(order) {
 }
 
 let polling = false;
+let reviewAt = 0;
 async function pollOrders() {
   if (polling) return;
   polling = true;
@@ -702,7 +709,12 @@ async function pollOrders() {
     await refresh().catch((err) => console.error("refresh:", err.message));
     await sweepStuck().catch((err) => console.error("sweep:", err.message));
     if (!(G2BULK_API_KEY || DONAPORT_API_KEY)) return;
-    for (const order of readDb().orders.filter((o) => o.status === "review" && o.g2?.dp && DONAPORT_API_KEY).slice(0, 20)) {
+    // 20 بكل دورة، بالتناوب حتى ما تنتسى الطلبات القديمة
+    const reviews = readDb().orders.filter((o) => o.status === "review" && o.g2?.dp && DONAPORT_API_KEY);
+    if (reviewAt >= reviews.length) reviewAt = 0;
+    const batch = reviews.slice(reviewAt, reviewAt + 20);
+    reviewAt += 20;
+    for (const order of batch) {
       try { await applyDonaport(order.id, await dp(`/order/${order.id}?by=external`), ["review"]); }
       catch (err) { if (err.code !== 404) console.error("Donaport review:", order.id, err.message); }
     }
@@ -749,7 +761,7 @@ app.get("/admin", (req, res) => {
 app.post("/api/auth/register", limit(10), route(async (req, res) => {
   const { username, password, contact } = req.body || {};
   const cleanName = clean(username, 40);
-  const cleanPass = String(password || "");
+  const cleanPass = text(password);
   if (!cleanName) throw new HttpError(400, "يرجى إدخال اسم المستخدم");
   if (cleanPass.length < 8 || cleanPass.length > 128) throw new HttpError(400, "كلمة المرور يجب أن تكون 8 أحرف على الأقل");
   if (/^(google_|deleted:)|^\.+$/i.test(cleanName)) throw new HttpError(400, "اسم المستخدم غير مسموح");
@@ -775,7 +787,7 @@ app.post("/api/auth/register", limit(10), route(async (req, res) => {
 app.post("/api/auth/login", limit(20), (req, res) => {
   const { username, password } = req.body || {};
   const cleanName = clean(username, 40);
-  const cleanPass = String(password || "").slice(0, 128);
+  const cleanPass = text(password).slice(0, 128);
   if (!cleanName || !cleanPass) {
     return res.status(400).json({ error: "يرجى إدخال اسم المستخدم وكلمة المرور" });
   }
@@ -823,9 +835,39 @@ app.post("/api/auth/google", limit(20), async (req, res) => {
   }
 });
 
-app.get("/api/bootstrap", (req, res) => {
+// تسجيل الخروج بيبطل الدخول على كل الأجهزة، حتى لو حدا ناسخ التوكن
+app.post("/api/auth/logout", limit(30), route(async (req, res) => {
+  const { userId } = req.body || {};
+  await commit((db) => {
+    const user = userFromToken(db, userId);
+    if (user) endSessions(user);
+  });
+  res.json({ ok: true });
+}));
+
+app.post("/api/auth/password", limit(10), route(async (req, res) => {
+  const { userId, current, next } = req.body || {};
+  const fresh = text(next);
+  if (fresh.length < 8 || fresh.length > 128) throw new HttpError(400, "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل");
+  const user = await commit((db) => {
+    const found = userFromToken(db, userId);
+    if (!found) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
+    if (!found.passwordHash) throw new HttpError(400, "حسابك بيدخل عبر غوغل، ما إلو كلمة مرور هون");
+    // 400 مو 401: الغلط بكلمة المرور ما لازم يطلع الزبون من حسابه
+    if (!verifyPassword(text(current).slice(0, 128), found.passwordHash)) throw new HttpError(400, "كلمة المرور الحالية غلط");
+    found.passwordHash = hashPassword(fresh);
+    endSessions(found);
+    return found;
+  });
+  res.json({ ok: true, user: session(user) });
+}));
+
+app.get("/api/bootstrap", route(async (req, res) => {
+  // بعد انقطاع وقت الشراء الزبون لازم يشوف أحدث نسخة من طلباته
+  const token = (req.get("authorization") || "").replace(/^Bearer /, "");
+  if (req.query.fresh && userFromToken(readDb(), token)) await refresh();
   const db = readDb();
-  const user = userFromToken(db, (req.get("authorization") || "").replace(/^Bearer /, ""));
+  const user = userFromToken(db, token);
   if (!user) return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
 
   const hasQr = fs.existsSync(path.join(PUBLIC_DIR, "shamcash-qr.png"));
@@ -840,9 +882,10 @@ app.get("/api/bootstrap", (req, res) => {
       qrUrl: hasQr ? "/shamcash-qr.png" : null
     },
     myDeposits: db.depositRequests.filter((d) => d.userId === user.id).slice(0, 20),
-    myOrders: db.orders.filter((o) => o.userId === user.id).slice(0, 20).map(publicOrder)
+    // 100 مو 20: الكود المشترى ما لازم يختفي من (طلباتي) بعد كم طلب
+    myOrders: db.orders.filter((o) => o.userId === user.id).slice(0, 100).map(publicOrder)
   });
-});
+}));
 
 // سجل المحفظة: كل حركة على رصيد الزبون. الرصيد قبل/بعد بيطلع بس للحركات يلي انحفظ رصيدها وقتها
 app.get("/api/wallet", (req, res) => {
@@ -931,7 +974,7 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
   if (!userFromToken(db, userId)) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
   const found = findItem(db, packageId);
   if (!found || found.group.kind !== "topup") return res.json({ ok: true, name: null });
-  const id = String(playerId || "").trim();
+  const id = text(playerId).trim();
   if (!validPlayer(found.group, id) || (isDp(found.group.id) && !/^\d{6,15}$/.test(id))) throw new HttpError(400, "Player ID غير صحيح");
   // الرفض القاطع فقط للألعاب المعروف أن فحصها موثوق
   const strict = NUMERIC_RE.test(found.group.name);
@@ -963,9 +1006,14 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
   const { userId, packageId, playerId, serverId, quantity, price } = req.body || {};
   const qty = Math.max(1, Math.min(50, parseInt(quantity || 1, 10) || 1));
 
-  const { orders, balance } = await commit((db) => {
+  // رقم فريد من المتصفح: نفس الرقم = نفس الشراء، ما بينخصم مرتين
+  const requestId = /^[A-Za-z0-9-]{16,64}$/.test(req.body?.requestId) ? req.body.requestId : undefined;
+
+  const { orders, balance, duplicate } = await commit((db) => {
     const user = userFromToken(db, userId);
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
+    const same = requestId ? db.orders.filter((o) => o.userId === user.id && o.requestId === requestId) : [];
+    if (same.length) return { orders: same, balance: Number(user.balance || 0), duplicate: true };
     const found = findItem(db, packageId);
     if (!found) throw new HttpError(404, "الباقة غير متوفرة حالياً");
     const { group, item } = found;
@@ -977,7 +1025,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     let cleanPlayerId = "";
     let cleanServer = "";
     if (!voucher) {
-      cleanPlayerId = String(playerId || "").trim();
+      cleanPlayerId = text(playerId).trim();
       if (!validPlayer(group, cleanPlayerId) || (isDp(group.id) && !/^\d{6,15}$/.test(cleanPlayerId))) throw new HttpError(400, "Player ID غير صحيح");
       if (group.needsServer) {
         cleanServer = clean(serverId, 40);
@@ -1006,12 +1054,18 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       balanceAfter: Number((current - unit * (i + 1)).toFixed(2)),
       status: "sending",
       claim: true,
+      requestId,
       g2: isDp(group.id) ? { dp: item.ref } : voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
       createdAt: new Date().toISOString()
     }));
     db.orders.unshift(...created);
     return { orders: created, balance: user.balance };
   });
+
+  if (duplicate) {
+    if (orders.every((o) => o.status === "refunded")) throw new HttpError(409, "الطلب السابق فشل ورجع المبلغ لرصيدك");
+    return res.json({ ok: true, duplicate: true, balance, order: publicOrder(orders[0]), deliveredCodes: orders.map((o) => o.deliveredCode).filter(Boolean) });
+  }
 
   if (orders[0].g2?.productId) {
     for (const order of orders) await buyVoucher(order).catch((err) => console.error(err));
@@ -1034,7 +1088,7 @@ app.post("/api/admin/sync", checkAdminPass, (req, res) => {
 });
 
 app.post("/api/admin/check-id", checkAdminPass, route(async (req, res) => {
-  const playerId = String(req.body?.playerId || "").trim();
+  const playerId = text(req.body?.playerId).trim();
   if (!/^\d{5,20}$/.test(playerId)) throw new HttpError(400, "Player ID يجب أن يكون أرقاماً");
   if (!G2BULK_API_KEY) throw new HttpError(400, "مفتاح G2Bulk غير موجود في Render");
   let games;
@@ -1166,16 +1220,23 @@ app.post("/api/admin/users/:id/balance", checkAdminPass, route(async (req, res) 
   res.json({ ok: true });
 }));
 
+app.post("/api/admin/users/:id/logout", checkAdminPass, route(async (req, res) => {
+  await commit((db) => endSessions(findUser(db, req.params.id)));
+  res.json({ ok: true });
+}));
+
 app.delete("/api/admin/users/:id", checkAdminPass, route(async (req, res) => {
   await commit((db) => {
     const user = findUser(db, req.params.id);
     if (db.orders.some((o) => o.userId === user.id && !["done", "refunded"].includes(o.status))) {
       throw new HttpError(400, "لديه طلبات مفتوحة: أنهها أو استرجعها أولاً");
     }
+    if (db.depositRequests.some((d) => d.userId === user.id && d.status === "pending")) {
+      throw new HttpError(400, "لديه إيداع قيد المراجعة: اقبله أو ارفضه أولاً");
+    }
     const ghost = `deleted:${user.id}:${Date.now()}`;
     for (const d of db.depositRequests.filter((x) => x.userId === user.id)) {
       d.userId = ghost;
-      if (d.status === "pending") d.status = "rejected";
     }
     for (const o of db.orders.filter((x) => x.userId === user.id)) o.userId = ghost;
     db.users = db.users.filter((u) => u !== user);
@@ -1195,7 +1256,15 @@ function closeOrder(status) {
         throw new HttpError(409, "الطلب ممكن يكون وصل أو لسا قيد الشحن. تأكد من المزود قبل الاسترجاع");
       }
       if (status === "refunded") refund(db, order);
-      else order.status = status;
+      else {
+        // كود ما وصل: ما منسكر الطلب "تم" إلا إذا الأدمن كتب الكود، حتى ما يدفع الزبون عالفاضي
+        if (order.g2?.productId && !order.deliveredCode) {
+          const code = clean(req.body?.code, 500);
+          if (!code) throw new HttpError(400, "اكتب الكود حتى يوصل للزبون، أو استرجع المبلغ");
+          order.deliveredCode = code;
+        }
+        order.status = status;
+      }
     });
     res.json({ ok: true });
   });

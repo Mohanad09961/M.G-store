@@ -162,7 +162,7 @@ function orderRows() {
 function users() { return searchBox("اسم أو رقم هاتف") + `<div class="card" id="rows">${userRows()}</div>`; }
 function userRows() {
   return filtered(data.users, (u) => [u.name, u.contact]).map((u) => `<div class="line"><div><b>${esc(u.name)}</b><div class="muted">${esc(u.contact || "—")}</div><div class="big">${money(u.balance)}</div></div>
-    <div class="acts"><button class="btn" data-balance="${esc(u.id)}">تعديل الرصيد</button><button class="btn ghost" data-delete="${esc(u.id)}">حذف</button></div></div>`).join("") || '<p class="muted">ما في زبائن.</p>';
+    <div class="acts"><button class="btn" data-balance="${esc(u.id)}">تعديل الرصيد</button><button class="btn ghost" data-kick="${esc(u.id)}">تسجيل خروجه</button><button class="btn ghost" data-delete="${esc(u.id)}">حذف</button></div></div>`).join("") || '<p class="muted">ما في زبائن.</p>';
 }
 
 function provider(p) {
@@ -277,10 +277,19 @@ $("view").onclick = async (e) => {
       if (!confirm("⚠️ تأكدت من المزود؟ إذا الطلب وصل أو لسا بيوصل وانت رجّعت المبلغ بتخسره. متأكد؟")) return;
       payload = { force: true };
     }
+    if (d.order === "done" && order.g2?.productId && !order.deliveredCode) {
+      const code = prompt("اكتب الكود يلي بدو يوصل للزبون:");
+      if (!code?.trim()) return;
+      payload = { code: code.trim() };
+    }
     return act(b, () => api(`/api/admin/orders/${encodeURIComponent(d.id)}/${d.order}`, "POST", payload));
   }
-  const user = data.users.find((u) => u.id === (d.balance ?? d.delete));
+  const user = data.users.find((u) => u.id === (d.balance ?? d.delete ?? d.kick));
   if (!user) return;
+  if (d.kick !== undefined) {
+    if (!confirm(`إخراج ${user.name} من كل الأجهزة؟`)) return;
+    return act(b, () => api(`/api/admin/users/${encodeURIComponent(user.id)}/logout`, "POST"), "طلع من كل الأجهزة").then(() => b.disabled = false);
+  }
   if (d.balance !== undefined) {
     const input = prompt(`الرصيد الجديد بالدولار لـ ${user.name} (الحالي ${money(user.balance)})`, Number(user.balance).toFixed(2));
     if (input === null) return;
