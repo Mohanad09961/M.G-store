@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M.G Store — متجر رقمي</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=19">
+<link rel="stylesheet" href="/style.css?v=20">
 <style>
 .pkg small{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .bar .muted{white-space:pre-line;line-height:1.45}
@@ -54,7 +54,6 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
     </div>
     <input class="input" id="user" placeholder="اسم المستخدم" autocomplete="username" autocapitalize="none" required>
     <input class="input" id="pass" type="password" placeholder="كلمة المرور" autocomplete="current-password" required>
-    <button type="button" class="link" id="showPass">👁 إظهار كلمة المرور</button>
     <input class="input" id="contact" type="tel" placeholder="رقم هاتف (اختياري)" hidden>
     <button class="btn" id="authBtn">دخول</button>
   </form>
@@ -175,7 +174,7 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
     <button type="button" data-page="statement"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17v13H3zM3 7l13-4v4M15 13h2"/></svg>المحفظة</button>
     <button type="button" data-page="deposits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 2"/></svg>الإيداعات</button>
     <button type="button" data-page="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h3l3 11h9l3-8H7M10 20h.01M17 20h.01"/></svg>طلباتي</button>
-    <button type="button" id="dockSearch" hidden></button><button type="button" data-page="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>شحن رصيد</button>
+    <button type="button" id="dockSearch" hidden></button><button type="button" data-page="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>جخ وشحان</button>
   </nav>
   <a class="support" id="supportLink" target="_blank" rel="noopener" aria-label="الدعم" hidden>🎧</a>
 
@@ -471,7 +470,7 @@ function update() {
   const topup = packages[0]?.type === "id_topup";
   $("deliveryCard").hidden = !topup;
   $("qtyCard").hidden = !p;
-  $("deliveryHint").textContent = !packages.length ? "" : topup ? "الشحن مباشر على الـ ID." + (/free ?fire/i.test(currentGroup.name) ? " تأكد إنو حسابك على نفس السيرفر المكتوب بالاسم." : "") : "الكود بيوصلك بصفحة (طلباتي) بعد تأكيد الشراء.";
+  $("deliveryHint").textContent = !packages.length ? "" : topup ? "" : "الكود بيوصلك بصفحة (طلباتي) بعد تأكيد الشراء.";
   const first = packages[0];
   if (topup) {
     $("playerId").inputMode = /free ?fire|pubg mobile|mobile legends|genshin/i.test(currentGroup.name) ? "numeric" : "text";
@@ -515,11 +514,6 @@ $("authForm").onsubmit = (e) => {
     localStorage.setItem(KEY, data.user.id);
     await load();
   });
-};
-$("showPass").onclick = () => {
-  const hidden = $("pass").type === "password";
-  $("pass").type = hidden ? "text" : "password";
-  $("showPass").textContent = hidden ? "🙈 إخفاء كلمة المرور" : "👁 إظهار كلمة المرور";
 };
 $("menuBtn").onclick = () => menu(true);
 $("shade").onclick = () => { menu(false); closeSheet(false); };

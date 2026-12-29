@@ -389,3 +389,16 @@ body{min-height:100vh}
 [data-theme="light"] .w-total{color:var(--gold);border-color:var(--gold)}
 .brandImg{width:36px;height:36px;border-radius:50%;flex:none}
 .auth .gem{width:96px;height:96px;border-radius:24px}
+
+/* ===== الأساس أخضر، والأسود والدهبي لمسات ===== */
+:root:not([data-theme="light"]) body{background:radial-gradient(90% 45% at 50% -8%,rgba(22,140,96,.42),transparent),radial-gradient(70% 45% at 100% 75%,rgba(14,110,76,.3),transparent),#04100b;background-attachment:fixed}
+.top{border-bottom-color:rgba(34,197,140,.25)}
+:root:not([data-theme="light"]) :is(.card,.auth .card){background:linear-gradient(180deg,#0f2219,#08130e);border-color:rgba(52,211,153,.2)}
+:root:not([data-theme="light"]) :is(.btn:not(.ghost),.tabs button.on){background:linear-gradient(135deg,#0c6b47,#14935f);color:#fff;box-shadow:0 10px 26px -14px rgba(20,147,95,.8)}
+:root:not([data-theme="light"]) :is(.feat,.cat-ico,.game-ico){border-color:rgba(52,211,153,.28)}
+:root:not([data-theme="light"]) .feat{background:linear-gradient(160deg,#14533b,#08190f)}
+:root:not([data-theme="light"]) .num{background:#14935f;color:#fff}
+.themeBtn{border-color:rgba(52,211,153,.4)}
+/* الشريط السفلي شفاف شوي */
+.dock{background:rgba(8,28,19,.62);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+[data-theme="light"] .dock{background:rgba(255,253,248,.68)}
