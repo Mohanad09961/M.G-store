@@ -15,13 +15,16 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || UPSTASH_TOKEN || crypto.randomBytes(32).toString("hex");
 const DB_KEY = "mgstore:db";
+const VER_KEY = "mgstore:ver";
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G2BULK_BASE_URL = (process.env.G2BULK_BASE_URL || "https://api.g2bulk.com").replace(/\/+$/, "");
 const G2BULK_API_KEY = process.env.G2BULK_API_KEY || "";
 
 // ===== Donaport: مزود فري فاير فقط =====
 const DONAPORT_BASE_URL = (process.env.DONAPORT_BASE_URL || "https://donaport.com/api/v1").replace(/\/+$/, "");
-const DONAPORT_API_KEY = process.env.DONAPORT_API_KEY || "";
+// مفتاح Donaport التجريبي (dk_test_) بيرجع "تم" بدون شحن حقيقي، فممنوع على الموقع
+const DP_TEST_KEY = Boolean(process.env.RENDER) && /^dk_test_/.test(process.env.DONAPORT_API_KEY || "");
+const DONAPORT_API_KEY = DP_TEST_KEY ? "" : process.env.DONAPORT_API_KEY || "";
 const DP_GROUP = "d:freefire-mena"; // الشرق الأوسط (السيرفر الأساسي)
 const isDp = (id) => String(id).startsWith("d:freefire-"); // كل سيرفرات Donaport
 const DP_REGION = new RegExp(process.env.DONAPORT_REGION || "mena|middle[ _-]?east|north africa", "i");
@@ -174,9 +177,22 @@ function readFileDb() {
   return JSON.parse(fs.readFileSync(DB_PATH, "utf8") || "{}");
 }
 
+// بيكتب بس إذا ما حدا غيّر البيانات من بعد ما قريناها
+const SAVE_IF_SAME = "if (redis.call('GET',KEYS[2]) or '0') ~= ARGV[2] then return 0 end redis.call('SET',KEYS[1],ARGV[1]) redis.call('INCR',KEYS[2]) return 1";
+let version = "0";
+
 async function persist(data) {
-  if (UPSTASH_URL) await redis(["SET", DB_KEY, JSON.stringify(data)]);
-  else fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), "utf8");
+  if (!UPSTASH_URL) { fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), "utf8"); return true; }
+  const saved = await redis(["EVAL", SAVE_IF_SAME, "2", DB_KEY, VER_KEY, JSON.stringify(data), version]);
+  if (saved !== 1) return false;
+  version = String(Number(version) + 1);
+  return true;
+}
+
+async function pull() {
+  const [raw, ver] = await redis(["MGET", DB_KEY, VER_KEY]);
+  version = ver || "0";
+  return raw ? normalize(JSON.parse(raw)) : null;
 }
 
 async function loadDb() {
@@ -185,11 +201,10 @@ async function loadDb() {
     cache = normalize(readFileDb());
     return;
   }
-  const raw = await redis(["GET", DB_KEY]);
-  if (raw) cache = normalize(JSON.parse(raw));
-  else {
+  cache = await pull();
+  if (!cache) {
     cache = normalize(readFileDb());
-    await persist(cache);
+    if (!(await persist(cache))) cache = await pull();
   }
 }
 
@@ -200,11 +215,16 @@ function readDb() {
 // كل تعديل ينفذ بالدور، ولا يعتمد إلا بعد حفظه بنجاح
 function commit(change) {
   const run = queue.then(async () => {
-    const draft = structuredClone(cache);
-    const result = change(draft);
-    await persist(draft);
-    cache = draft;
-    return result;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const draft = structuredClone(cache);
+      const result = change(draft);
+      if (await persist(draft)) {
+        cache = draft;
+        return result;
+      }
+      cache = (await pull()) || cache; // تغيرت من برا: منقرا الجديد ومنعيد
+    }
+    throw new Error("تعذر حفظ البيانات");
   });
   queue = run.catch(() => {});
   return run;
@@ -239,7 +259,7 @@ function session(user) {
 }
 
 function clean(value, max) {
-  return String(value || "").replace(/[<>"'`&\\]/g, "").trim().slice(0, max);
+  return String(typeof value === "string" || typeof value === "number" ? value : "").replace(/[<>"'`&\\]/g, "").trim().slice(0, max);
 }
 
 // حماية من تخمين كلمات السر
@@ -485,6 +505,7 @@ async function doSync() {
 }
 
 function refund(db, order) {
+  if (order.status === "refunded") return; // ما بيرجع المبلغ مرتين
   const user = db.users.find((u) => u.id === order.userId);
   if (!user) throw new HttpError(404, "المستخدم غير موجود");
   user.balance = Number((Number(user.balance || 0) + Number(order.price)).toFixed(2));
@@ -661,7 +682,7 @@ app.post("/api/auth/register", limit(10), route(async (req, res) => {
   const cleanPass = String(password || "");
   if (!cleanName) throw new HttpError(400, "يرجى إدخال اسم المستخدم");
   if (cleanPass.length < 8 || cleanPass.length > 128) throw new HttpError(400, "كلمة المرور يجب أن تكون 8 أحرف على الأقل");
-  if (/^(google_|deleted:)/i.test(cleanName)) throw new HttpError(400, "اسم المستخدم غير مسموح");
+  if (/^(google_|deleted:)|^\.+$/i.test(cleanName)) throw new HttpError(400, "اسم المستخدم غير مسموح");
 
   const user = await commit((db) => {
     const exists = db.users.some((u) => u.id.toLowerCase() === cleanName.toLowerCase());
@@ -797,6 +818,8 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
   const cleanRef = clean(txRef, 120);
   if (!cleanRef) throw new HttpError(400, "يرجى إدخال رقم العملية");
 
+  const refKey = (v) => String(v).replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 1632).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 1776).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+  if (!refKey(cleanRef)) throw new HttpError(400, "يرجى إدخال رقم العملية");
   const item = await commit((db) => {
     const user = userFromToken(db, userId);
     if (!user) throw new HttpError(401, "يجب تسجيل الدخول أولاً");
@@ -804,7 +827,7 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
     if (Number(rate) !== db.rate) throw new HttpError(409, "تغير سعر الصرف، حدّث الصفحة");
     const usd = Math.floor((amountSyp * 100) / db.rate) / 100;
     if (usd < 0.01 || usd > 10000) throw new HttpError(400, "المبلغ خارج الحدود المسموحة");
-    if (db.depositRequests.some((d) => d.status !== "rejected" && String(d.txRef).toLowerCase() === cleanRef.toLowerCase())) {
+    if (db.depositRequests.some((d) => d.status !== "rejected" && refKey(d.txRef) === refKey(cleanRef))) {
       throw new HttpError(409, "رقم العملية مستخدم مسبقاً");
     }
     if (db.depositRequests.filter((d) => d.userId === user.id && d.status === "pending").length >= 5) {
@@ -849,15 +872,7 @@ app.post("/api/check-player", limit(120), route(async (req, res) => {
     if (check && !check.valid && ["invalid_uid", "region_unsupported"].includes(check.code)) {
       throw new HttpError(400, check.code === "region_unsupported" ? "الحساب مو على هالسيرفر" : "Player ID غير موجود");
     }
-    let name = check?.player_name || null;
-    // إذا Donaport ما رجّع الاسم منجيبه من G2Bulk (فحص بس، ما في شراء)
-    const g2ff = !name && found.group.id === DP_GROUP && G2BULK_API_KEY && cat.groups.find((g) => !isDp(g.id) && g.kind === "topup" && /free ?fire/i.test(g.name) && MENA_RE.test(g.name));
-    if (g2ff) {
-      try {
-        const r = await g2("/v1/games/checkPlayerId", { body: { game: g2ff.code, user_id: id } });
-        if (r.valid === "valid") name = r.name || null;
-      } catch (err) { console.error("G2Bulk check:", err.message); }
-    }
+    const name = check?.player_name || null;
     return res.json({ ok: true, name });
   }
   let result = null;
@@ -988,7 +1003,7 @@ app.get("/api/admin/overview", checkAdminPass, route(async (req, res) => {
     dpBalance: DONAPORT_API_KEY ? await dp("/balance").then((r) => r.balance ?? null, () => null) : undefined,
     syncedAt: cat.syncedAt,
     syncing: Boolean(syncing),
-    syncNotes
+    syncNotes: DP_TEST_KEY ? ["Donaport: المفتاح تجريبي (dk_test_)، فري فاير متوقف. حط المفتاح الحقيقي بـ Render", ...syncNotes] : syncNotes
   });
 }));
 
@@ -1150,7 +1165,8 @@ app.post("/api/admin/deposits/:id/reject", checkAdminPass, route(async (req, res
 app.use((err, req, res, next) => {
   const status = err.status || 500;
   if (status === 500) console.error(err);
-  res.status(status).json({ error: status === 500 ? "حدث خطأ، حاول مرة أخرى" : err.message });
+  const message = status === 500 ? "حدث خطأ، حاول مرة أخرى" : err.type ? "طلب غير صالح" : err.message;
+  res.status(status).json({ error: message });
 });
 
 loadDb()
