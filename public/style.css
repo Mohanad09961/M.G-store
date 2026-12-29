@@ -346,3 +346,46 @@ body{min-height:100vh}
 .w-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.w-info b{font-size:14px;overflow-wrap:anywhere}.w-info span{font-size:12px;color:#a9c4ba}
 .w-amount{flex:none;text-align:left}.w-change{font-size:12px;margin-top:4px}.w-change s{color:#ff8b8f}.w-change em{color:#3ee6a4;font-style:normal}
 [data-view="statement"]{padding-inline:14px}
+
+/* ===== الفخامة: أسود زمردي وذهبي ===== */
+:root{--gold-grad:linear-gradient(135deg,#a97c2c,#f6dc93 45%,#c99a3e)}
+:root:not([data-theme="light"]) body{background:radial-gradient(75% 38% at 50% -6%,rgba(214,170,78,.2),transparent),radial-gradient(70% 45% at 100% 70%,rgba(14,92,66,.28),transparent),#050807;background-attachment:fixed}
+.top{border-bottom:1px solid rgba(214,170,78,.35)}
+.top .logo b,.auth .logo b,.drawer .head b{background:var(--gold-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.btn:not(.ghost),.tabs button.on{background:var(--gold-grad);color:#1a1204;box-shadow:0 10px 26px -14px rgba(214,170,78,.8)}
+.card,.auth .card{border-color:rgba(214,170,78,.26);border-radius:22px;background:linear-gradient(180deg,#121a16,#0b100e)}
+.feat,.cat-ico,.game-ico{border-color:rgba(214,170,78,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 16px 30px -20px #000}
+.num{background:var(--gold-grad);color:#1a1204}
+.pkg.on{border-color:#e8c36a;box-shadow:0 0 0 1px #e8c36a inset,0 10px 26px -12px rgba(232,195,106,.55)}
+.input:focus{border-color:#e8c36a}
+.themeBtn{width:40px;height:40px;border-radius:50%;border:1px solid rgba(214,170,78,.5);background:transparent;color:#e8c36a;display:grid;place-items:center;padding:0;margin-inline-start:auto;margin-inline-end:8px}
+.themeBtn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.auth .themeBtn{position:fixed;top:14px;left:14px;margin:0}
+.themeBtn .sun,[data-theme="light"] .themeBtn .moon{display:none}
+[data-theme="light"] .themeBtn .sun{display:block}
+
+/* ===== الوضع النهاري: عاجي وزمردي، والأقسام صفوف عريضة ===== */
+:root[data-theme="light"]{--bg:#f7f3ea;--card:#fffdf8;--card2:#fffdf8;--line:#e6dcc6;--text:#14241d;--muted:#5d6f66;--accent:#0b7a53;--accent-deep:#075e40;--accent-soft:#075e40;--gold:#8a6417;--green:#067647;--red:#c0262d;--glass:#fffdf8;--edge:#e6dcc6}
+[data-theme="light"] body{background:var(--bg)}
+[data-theme="light"] .top{background:rgba(247,243,234,.92)}
+[data-theme="light"] :is(.card,.auth .card){background:var(--card);border-color:var(--line);box-shadow:0 14px 34px -26px rgba(60,44,10,.45)}
+[data-theme="light"] :is(.input,.btn.ghost,.tabs,.addr,.w-row,.w-dates input){background:#fff;color:var(--text);border:1px solid var(--line)}
+[data-theme="light"] :is(.btn:not(.ghost),.tabs button.on){background:linear-gradient(135deg,#075e40,#0b7a53);color:#fff;box-shadow:0 10px 24px -14px #075e40}
+[data-theme="light"] .top .logo b,[data-theme="light"] .auth .logo b,[data-theme="light"] .drawer .head b{background:none;color:var(--gold)}
+[data-theme="light"] :is(.cat-title,.game-name,#results .game-name){color:var(--text)}
+[data-theme="light"] .cat-grid{grid-template-columns:1fr;gap:10px}
+[data-theme="light"] .cat-card{flex-direction:row;align-items:center;justify-content:flex-start;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px;text-align:start}
+[data-theme="light"] .cat-ico{width:58px;flex:none;background:#0d2b20;border:0;border-radius:14px}
+[data-theme="light"] .cat-title{font-size:16px}
+[data-theme="light"] :is(.feat,.game-ico){background:linear-gradient(160deg,#124c38,#08241a);border-color:#c9a557;color:#fff;box-shadow:0 14px 26px -18px rgba(20,50,35,.7)}
+[data-theme="light"] .dock{background:rgba(255,253,248,.96);border-color:var(--line);box-shadow:0 12px 30px -14px rgba(60,44,10,.35)}
+[data-theme="light"] .w-tabs button{background:#fff;color:var(--text);border:1px solid var(--line)}
+[data-theme="light"] .w-tabs button.on{background:var(--accent);color:#fff}
+[data-theme="light"] :is(.w-dates label,.w-info span){color:var(--muted)}
+[data-theme="light"] .w-change em{color:var(--green)}
+[data-theme="light"] .w-change s{color:var(--red)}
+[data-theme="light"] .sheet{backdrop-filter:none;background:var(--card)}
+[data-theme="light"] :is(.tag.bad,.status.bad){color:var(--red)!important}
+[data-theme="light"] .w-total{color:var(--gold);border-color:var(--gold)}
+.brandImg{width:36px;height:36px;border-radius:50%;flex:none}
+.auth .gem{width:96px;height:96px;border-radius:24px}

@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>M.G Store 🏴🏴 — متجر رقمي</title>
+<title>M.G Store — متجر رقمي</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=16">
+<link rel="stylesheet" href="/style.css?v=19">
 <style>
 .pkg small{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .bar .muted{white-space:pre-line;line-height:1.45}
@@ -18,7 +18,6 @@
 .drawer #logout{margin-top:auto}
 .game-name{overflow-wrap:anywhere}
 .game-ico img,.pkg-thumb img{width:100%;height:100%;object-fit:cover}
-.flags{font-size:.85em;filter:drop-shadow(0 0 2px #fff)}
 [hidden]{display:none!important}
 .link{background:none;border:0;color:var(--muted);font:inherit;font-size:13px;padding:0 4px 12px;display:block;cursor:pointer}
 button.chip{font:inherit;color:inherit;cursor:pointer}
@@ -28,15 +27,25 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 .page-head img{width:44px;height:44px;border-radius:12px;object-fit:cover}
 .tag.bad{color:#f87171}
 .toast{z-index:40}
+
+.pkg-thumb{display:none!important}
+.pkg{padding:16px 8px}
+.addr{font-size:12px;direction:ltr}
 </style>
 <meta name="color-scheme" content="dark">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#050807">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
+<script>try{if(localStorage.getItem("mg_theme")==="light")document.documentElement.dataset.theme="light"}catch{}</script>
 </head>
 <body>
 <div class="toast" id="toast" role="status" hidden></div>
 
 <section class="auth" id="auth">
-  <svg class="gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="#22c55e" d="M6 3h12l4 6-10 12L2 9z"/><path fill="#bbf7d0" d="M2 9h20L12 21z"/></svg>
-  <div class="logo">M.G <b>Store</b> <span class="flags">🏴🏴</span></div>
+  <button type="button" class="themeBtn" aria-label="الوضع الليلي"><svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 019.500 4a8.500 8.500 0 1010.500 10.500z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></button>
+  <img class="gem" src="/logo.png" alt="">
+  <div class="logo">M.G <b>Store</b></div>
   <p class="muted">ألعاب • تطبيقات • ذكاء اصطناعي • بطاقات رقمية</p>
   <form class="card" id="authForm">
     <div class="tabs">
@@ -53,17 +62,19 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
 
 <div id="app" hidden>
   <header class="top">
-    <div class="side"><button class="icon" id="menuBtn" aria-label="القائمة">☰</button><div class="logo">M.G <b>Store</b> <span class="flags">🏴🏴</span></div></div>
+    <div class="side"><button class="icon" id="menuBtn" aria-label="القائمة">☰</button><img class="brandImg" src="/logo.png" alt=""><div class="logo">M.G <b>Store</b></div></div>
+    <button type="button" class="themeBtn" aria-label="الوضع الليلي"><svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 019.500 4a8.500 8.500 0 1010.500 10.500z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></button>
     <button class="chip" id="wallet" aria-label="رصيدك، اضغط للشحن"><span dir="ltr">$<span id="balance">0.00</span></span><i>+</i></button>
   </header>
   <div class="shade" id="shade" hidden></div>
   <nav class="drawer" id="drawer">
-    <div class="head">M.G <b>Store</b> <span class="flags">🏴🏴</span></div>
+    <div class="head">M.G <b>Store</b></div>
     <button data-page="shop" class="on" style="--c:#22c55e"><i><svg viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20"/></svg></i>الأقسام</button>
     <button data-page="pay" style="--c:#fbbf24"><i><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M12 10v6M9 13h6M7 6l9-3 1 3"/></svg></i>شحن الرصيد (شام كاش)</button>
     <button data-page="orders" style="--c:#38bdf8"><i><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></i>طلباتي</button>
     <button data-page="deposits" style="--c:#a78bfa"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>طلبات الإيداع</button>
     <button data-page="account" id="passwordBtn" style="--c:#94a3b8" hidden><i><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></i>تغيير كلمة المرور</button>
+    <button type="button" id="installBtn" style="--c:#e8c36a"><i><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></i>ثبّت التطبيق</button>
     <button id="logout" style="--c:#f87171"><i><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg></i>تسجيل خروج (كل الأجهزة)</button>
   </nav>
 
@@ -164,7 +175,7 @@ button.chip{font:inherit;color:inherit;cursor:pointer}
     <button type="button" data-page="statement"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17v13H3zM3 7l13-4v4M15 13h2"/></svg>المحفظة</button>
     <button type="button" data-page="deposits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 2"/></svg>الإيداعات</button>
     <button type="button" data-page="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h3l3 11h9l3-8H7M10 20h.01M17 20h.01"/></svg>طلباتي</button>
-    <button type="button" id="dockSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 100 14 7 7 0 000-14M20 20l-4-4"/></svg>بحث</button>
+    <button type="button" id="dockSearch" hidden></button><button type="button" data-page="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>شحن رصيد</button>
   </nav>
   <a class="support" id="supportLink" target="_blank" rel="noopener" aria-label="الدعم" hidden>🎧</a>
 
@@ -297,7 +308,7 @@ function closeSheet(ok) {
   answerSheet?.(ok); answerSheet = null;
 }
 function ask(rows, okText) {
-  $("sheetBody").innerHTML = rows.filter((r) => r[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  $("sheetBody").innerHTML = rows.filter((r) => r[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd><bdi>${esc(v)}</bdi></dd>`).join("");
   $("sheetOk").textContent = okText;
   $("sheet").hidden = false; $("shade").hidden = false;
   return new Promise((resolve) => { answerSheet = resolve; });
@@ -353,7 +364,7 @@ function search() {
 function renderPackages() {
   $("packages").innerHTML = packages.map((p) => {
     const note = p.type === "code_delivery" ? (p.stockCount > 0 ? " · كود فوري" : " · نفد") : "";
-    return `<button type="button" class="pkg" data-id="${esc(p.id)}"><div class="pkg-thumb">${mediaHtml(imageOf(currentGroup), artOf(currentGroup), p.name)}</div><div>${esc(p.name)}<span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)}${note}</small></div></button>`;
+    return `<button type="button" class="pkg" data-id="${esc(p.id)}"><div class="pkg-thumb">${mediaHtml(imageOf(currentGroup), artOf(currentGroup), p.name)}</div><div><bdi>${esc(p.name)}</bdi><span>$${Number(p.price).toFixed(2)}</span><small>${syp(p.price)}${note}</small></div></button>`;
   }).join("") || '<p class="muted">لا توجد باقات متاحة حالياً.</p>';
 }
 
@@ -403,11 +414,11 @@ async function load() {
   $("orders").innerHTML = (state.myOrders || []).map((o) => {
     const [text, kind] = ORDER_STATUS[o.status] || ["قيد التنفيذ", ""];
     return `<div class="row"><div>
-        <b>${esc(o.packageName)}</b>
+        <b><bdi>${esc(o.packageName)}</bdi></b>
         <div class="muted">${o.playerId ? "ID: " + esc(o.playerId) + " · " : ""}$${Number(o.price).toFixed(2)} · ${when(o.createdAt)}</div>
         ${o.deliveredCode ? `<div class="code-box">${esc(o.deliveredCode)}</div>` : ""}
       </div><span class="tag ${kind}">${text}</span></div>`;
-  }).join("") || '<p class="muted">لا توجد طلبات بعد.</p>';
+  }).join("") || '<p class="muted">لسا ما طلبت شي.</p><button type="button" class="btn" onclick="page(\'shop\')">تصفّح المتجر</button>';
 
   const depStatus = { approved: ["مقبول", "ok"], rejected: ["مرفوض", "bad"] };
   $("deposits").innerHTML = (state.myDeposits || []).map((d) => {
@@ -442,7 +453,7 @@ function drawWallet() {
   $("wList").innerHTML = list.map((i) => {
     const out = i.amount < 0;
     const before = i.after == null ? "" : `<div class="w-change" dir="ltr"><s>${(i.after - i.amount).toFixed(2)}</s> - <em>${Number(i.after).toFixed(2)}</em></div>`;
-    return `<div class="w-row"><i class="${out ? "out" : "in"}">${out ? "↗" : "↙"}</i><div class="w-info"><b>${esc(i.title)}</b><span>${esc(when(i.at))}</span></div><div class="w-amount"><b dir="ltr">${money(i.amount)}</b>${before}</div></div>`;
+    return `<div class="w-row"><i class="${out ? "out" : "in"}">${out ? "↗" : "↙"}</i><div class="w-info"><b><bdi>${esc(i.title)}</bdi></b><span>${esc(when(i.at))}</span></div><div class="w-amount"><b dir="ltr">${money(i.amount)}</b>${before}</div></div>`;
   }).join("") || '<p class="muted">ما في حركات بهل الفترة.</p>';
 }
 $("wSearch").onclick = loadWallet;
@@ -483,7 +494,7 @@ function update() {
   $("buy").textContent = short ? "اشحن رصيدك" : "شراء";
   $("qty").textContent = qty;
   $("total").textContent = "$" + total.toFixed(2);
-  $("summary").textContent = [p.name + " × " + qty, short ? `ناقصك $${(total - state.user.balance).toFixed(2)}` : syp(total)].filter(Boolean).join("\n");
+  $("summary").textContent = ["\u2068" + p.name + " × " + qty + "\u2069", short ? `ناقصك \u2066$${(total - state.user.balance).toFixed(2)}\u2069` : syp(total)].filter(Boolean).join("\n");
 }
 const maxQty = (p) => p?.type === "code_delivery" ? Math.min(10, Math.max(1, Number(p.stockCount || 1))) : 50;
 
@@ -681,6 +692,27 @@ $("deposit").onclick = () => run($("deposit"), async () => {
 });
 for (const [id, url] of [["tgLink", TELEGRAM_URL], ["supportLink", SUPPORT_URL]]) if (url) { $(id).href = url; $(id).hidden = false; }
 $("dockSearch").onclick = () => { page("shop"); $("searchInput").focus(); $("searchInput").scrollIntoView({ block: "center" }); };
+// الوضع الليلي/النهاري: بينحفظ وبيضل متل ما اختاره الزبون
+function setTheme(light) {
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+  document.querySelector('meta[name="color-scheme"]').content = light ? "light" : "dark";
+  document.querySelectorAll(".themeBtn").forEach((b) => b.setAttribute("aria-pressed", String(!light)));
+  remember("mg_theme", light ? "light" : "dark");
+}
+document.querySelectorAll(".themeBtn").forEach((b) => b.onclick = () => setTheme(document.documentElement.dataset.theme !== "light"));
+setTheme(recall("mg_theme") === "light");
+// تثبيت الموقع على الموبايل متل التطبيق
+let installPrompt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+addEventListener("appinstalled", () => { $("installBtn").hidden = true; });
+$("installBtn").hidden = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+$("installBtn").onclick = async () => {
+  menu(false);
+  if (installPrompt) { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; return; }
+  toast(/iphone|ipad|ipod/i.test(navigator.userAgent)
+    ? "بالآيفون: اضغط زر المشاركة، بعدين (إضافة إلى الشاشة الرئيسية)"
+    : "من قائمة المتصفح ⋮ اختر (تثبيت التطبيق) أو (إضافة إلى الشاشة الرئيسية)");
+};
 history.replaceState({ page: "shop" }, "");
 if (localStorage.getItem(KEY)) load();
 </script>

@@ -29,6 +29,21 @@ const DP_GROUP = "d:freefire-mena"; // الشرق الأوسط (السيرفر �
 const isDp = (id) => String(id).startsWith("d:freefire-"); // كل سيرفرات Donaport
 const DP_REGION = new RegExp(process.env.DONAPORT_REGION || "mena|middle[ _-]?east|north africa", "i");
 
+// ===== إشعارات تلغرام لصاحب المتجر: التوكن ورقم المحادثة من Render > Environment =====
+const TG_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+const TG_CHAT = (process.env.TELEGRAM_CHAT_ID || "").trim();
+const TG_BASE = process.env.TELEGRAM_API_URL || "https://api.telegram.org";
+// ما منستنى الرد: إذا تلغرام تعطل، الشراء والإيداع بيكملوا عادي
+function notify(message) {
+  if (!TG_TOKEN || !TG_CHAT) return;
+  fetch(`${TG_BASE}/bot${TG_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: TG_CHAT, text: message }),
+    signal: AbortSignal.timeout(10000)
+  }).then((r) => { if (!r.ok) console.error("Telegram:", r.status); }, (err) => console.error("Telegram:", err.name));
+}
+
 const SHAMCASH_ADDRESS = "eea0e19846534af31fec90feae6da7bb";
 
 app.set("trust proxy", 1);
@@ -961,6 +976,7 @@ app.post("/api/deposits", limit(20), route(async (req, res) => {
     db.depositRequests.unshift(created);
     return created;
   });
+  notify(`💰 إيداع جديد بانتظار موافقتك\nالزبون: ${item.userName}\nالمبلغ: ${item.amountSyp.toLocaleString("en-US")} ل.س ($${item.amount.toFixed(2)})\nرقم العملية: ${item.txRef}`);
   res.json({ ok: true, request: item });
 }));
 
@@ -1066,6 +1082,9 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
     if (orders.every((o) => o.status === "refunded")) throw new HttpError(409, "الطلب السابق فشل ورجع المبلغ لرصيدك");
     return res.json({ ok: true, duplicate: true, balance, order: publicOrder(orders[0]), deliveredCodes: orders.map((o) => o.deliveredCode).filter(Boolean) });
   }
+
+  const first = orders[0];
+  notify(`🛒 طلب جديد\nالزبون: ${first.userId}\nالباقة: ${first.packageName}\nالكمية: ${orders.length}\nالمجموع: $${(first.price * orders.length).toFixed(2)}${first.playerId ? "\nID: " + first.playerId : ""}`);
 
   if (orders[0].g2?.productId) {
     for (const order of orders) await buyVoucher(order).catch((err) => console.error(err));
