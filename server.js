@@ -212,6 +212,15 @@ function readDb() {
   return cache;
 }
 
+// إذا نسخة تانية من السيرفر غيّرت البيانات (وقت التحديث) منقرا الجديد
+function refresh() {
+  const run = queue.then(async () => {
+    if (UPSTASH_URL && ((await redis(["GET", VER_KEY])) || "0") !== version) cache = (await pull()) || cache;
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
 // كل تعديل ينفذ بالدور، ولا يعتمد إلا بعد حفظه بنجاح
 function commit(change) {
   const run = queue.then(async () => {
@@ -286,7 +295,7 @@ class HttpError extends Error {
 const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
 // اللي بيوصل للزبون: بدون بيانات المزود ولا الملاحظات الداخلية
-function publicOrder({ g2, note, userId, ...order }) {
+function publicOrder({ g2, note, userId, claim, sentAt, ...order }) {
   return order;
 }
 
@@ -514,7 +523,50 @@ function refund(db, order) {
   order.refundAfter = user.balance;
 }
 
+const OPEN_SEND = ["sending", "review"]; // نتيجة متأخرة من المورد بتنقبل حتى لو انتقل الطلب للمراجعة
+
+// ما منبعت شي للمورد قبل ما نسجل إنو انبعت. إذا الطلب انسكر أو استرجع، ما بينبعت
+async function claim(id) {
+  try {
+    return await commit((db) => {
+      const o = db.orders.find((x) => x.id === id);
+      if (!o || o.status !== "sending" || o.sentAt) return false;
+      o.sentAt = new Date().toISOString();
+      return true;
+    });
+  } catch (err) {
+    console.error("claim:", id, err.message);
+    return false; // ما انبعت شي، والفحص الدوري بيرجع المبلغ
+  }
+}
+
+// المورد ردّ: لازم الرد ينحفظ حتى لو قاعدة البيانات تعثرت
+const RETRY_MS = Number(process.env.RETRY_MS) || 2000;
+async function record(label, change) {
+  for (let i = 0; ; i++) {
+    try { return await commit(change); }
+    catch (err) {
+      if (err.status || i >= 6) { console.error("!! ما انحفظت نتيجة المورد:", label, err.message); throw err; }
+      await new Promise((r) => setTimeout(r, RETRY_MS * 2 ** i));
+    }
+  }
+}
+
+// طلبات علقت "قيد الإرسال" (السيرفر وقف بنصها)
+const STUCK_MS = Number(process.env.STUCK_MS) || 15 * 60 * 1000;
+async function sweepStuck() {
+  const old = (o) => o.status === "sending" && Date.now() - Date.parse(o.sentAt || o.createdAt) > STUCK_MS;
+  if (!readDb().orders.some(old)) return;
+  await commit((db) => {
+    for (const o of db.orders.filter(old)) {
+      if (o.claim && !o.sentAt) { refund(db, o); o.note = "ما انبعت للمورد وتم استرجاع المبلغ"; }
+      else { o.status = "review"; o.note = "توقف السيرفر أثناء الإرسال"; }
+    }
+  });
+}
+
 async function sendToG2Bulk(order) {
+  if (!(await claim(order.id))) return;
   let result;
   let posted = false;
   try {
@@ -535,9 +587,9 @@ async function sendToG2Bulk(order) {
     const safe = !posted || [400, 401, 402, 403, 404, 422].includes(err.code);
     result = safe ? { status: "refunded", note: "تعذر الشحن وتم استرجاع المبلغ: " + err.message } : { status: "review", note: err.message };
   }
-  await commit((db) => {
+  await record(`${order.id} ${JSON.stringify(result)}`, (db) => {
     const o = db.orders.find((x) => x.id === order.id);
-    if (!o || o.status !== "sending") return;
+    if (!o || !OPEN_SEND.includes(o.status)) return;
     if (result.status === "refunded") refund(db, o);
     else o.status = result.status;
     if (result.orderId) o.g2.orderId = result.orderId;
@@ -547,9 +599,9 @@ async function sendToG2Bulk(order) {
 
 // حالة Donaport: completed / refunded / processing
 async function applyDonaport(id, json, from) {
-  await commit((db) => {
+  await record(`${id} Donaport ${json.order_id} ${json.status}`, (db) => {
     const o = db.orders.find((x) => x.id === id);
-    if (!o || o.status !== from) return;
+    if (!o || !from.includes(o.status)) return;
     o.g2.orderId = json.order_id;
     if (json.status === "completed") { o.status = "done"; delete o.note; }
     else if (json.status === "refunded") { refund(db, o); o.note = "فشل الشحن عند المزود وتم الاسترجاع تلقائياً"; }
@@ -558,41 +610,47 @@ async function applyDonaport(id, json, from) {
 }
 
 async function sendToDonaport(order) {
-  let posted = false;
+  if (!(await claim(order.id))) return;
+  let posted = false, json = null, failure = null;
   try {
     const list = await dpProducts();
     const cost = Number(list.find((x) => x.sku === order.g2.dp)?.price);
     if (!(cost > 0)) throw new Error("الباقة غير متوفرة عند المورد");
     if (cost >= Number(order.price)) throw new Error("سعر المورد تغير");
     posted = true;
-    const json = await dp("/order", { external_id: order.id, sku: order.g2.dp, uid: order.playerId });
+    json = await dp("/order", { external_id: order.id, sku: order.g2.dp, uid: order.playerId });
     if (!json.order_id) throw new Error("رد غير مفهوم من Donaport");
-    await applyDonaport(order.id, json, "sending");
   } catch (err) {
-    let safe = !posted || [400, 401, 402, 403, 404, 422, 429].includes(err.code);
-    if (!safe) {
-      // انقطاع أو خطأ خادم: منسأل المزود إذا الطلب انعمل
-      try { return await applyDonaport(order.id, await dp(`/order/${order.id}?by=external`), "sending"); }
-      catch (e) { safe = e.code === 404 && ["product_unavailable", "service_unavailable"].includes(err.reason); }
-    }
-    await commit((db) => {
-      const o = db.orders.find((x) => x.id === order.id);
-      if (!o || o.status !== "sending") return;
-      if (safe) { refund(db, o); o.note = "تعذر الشحن وتم استرجاع المبلغ: " + err.message; }
-      else { o.status = "review"; o.note = "تأكد من Donaport: " + err.message; }
-    });
+    failure = err;
+    json = null;
   }
+  if (json) return applyDonaport(order.id, json, OPEN_SEND);
+  let safe = !posted || [400, 401, 402, 403, 404, 422, 429].includes(failure.code);
+  if (!safe) {
+    // انقطاع أو خطأ خادم: منسأل المزود إذا الطلب انعمل
+    let found = null;
+    try { found = await dp(`/order/${order.id}?by=external`); }
+    catch (e) { safe = e.code === 404 && ["product_unavailable", "service_unavailable"].includes(failure.reason); }
+    if (found) return applyDonaport(order.id, found, OPEN_SEND);
+  }
+  await record(`${order.id} Donaport failed`, (db) => {
+    const o = db.orders.find((x) => x.id === order.id);
+    if (!o || !OPEN_SEND.includes(o.status)) return;
+    if (safe) { refund(db, o); o.note = "تعذر الشحن وتم استرجاع المبلغ: " + failure.message; }
+    else { o.status = "review"; o.note = "تأكد من Donaport: " + failure.message; }
+  });
 }
 
 // ===== أكواد G2Bulk: لا يُشترى أي كود إلا بعد طلب زبون =====
-async function finishVoucher(id, change) {
-  await commit((db) => {
+async function finishVoucher(id, change, label = id) {
+  await record(label, (db) => {
     const o = db.orders.find((x) => x.id === id);
-    if (o && (o.status === "sending" || o.status === "processing")) change(db, o);
+    if (o && ["sending", "processing", "review"].includes(o.status)) change(db, o);
   });
 }
 
 async function buyVoucher(order) {
+  if (!(await claim(order.id))) return;
   const refundIt = (note) => finishVoucher(order.id, (db, o) => { refund(db, o); o.note = note; });
   let product;
   try {
@@ -603,23 +661,25 @@ async function buyVoucher(order) {
   // قبل الشراء: لا شيء انخصم من المورد، فالاسترجاع آمن
   if (!(product?.stock >= 1 || product?.stock === -1)) return refundIt("الكود غير متوفر عند المورد وتم الاسترجاع");
   if (!(Number(product.unit_price) > 0 && Number(product.unit_price) < Number(order.price))) return refundIt("سعر المورد تغير وتم الاسترجاع");
+  let json, items;
   try {
-    const json = await g2(`/v1/products/${order.g2.productId}/purchase`, {
+    json = await g2(`/v1/products/${order.g2.productId}/purchase`, {
       body: { quantity: 1, description: order.id },
       headers: { "X-Idempotency-Key": order.g2.key }
     });
-    const items = json.delivery_items || [];
+    items = json.delivery_items || [];
     if (!items.length && !json.order_id) throw new Error("رد غير مفهوم من G2Bulk");
-    await finishVoucher(order.id, (db, o) => {
-      if (json.order_id) o.g2.orderId = json.order_id;
-      if (items.length) { o.deliveredCode = items.join(" | "); o.status = "done"; }
-      else o.status = "processing";
-    });
   } catch (err) {
     // رفض صريح = لم يتم الشراء. أي شيء آخر (انقطاع/خطأ خادم) = مراجعة يدوية
     if ([400, 401, 402, 403, 404, 422].includes(err.code)) return refundIt("رفض المورد الطلب وتم الاسترجاع");
-    await finishVoucher(order.id, (db, o) => { o.status = "review"; o.note = err.message; });
+    return finishVoucher(order.id, (db, o) => { o.status = "review"; o.note = err.message; });
   }
+  // انشرى: الحفظ برا الـ try حتى ما يضيع الكود إذا تعثرت قاعدة البيانات
+  await finishVoucher(order.id, (db, o) => {
+    if (json.order_id) o.g2.orderId = json.order_id;
+    if (items.length) { o.deliveredCode = items.join(" | "); o.status = "done"; delete o.note; }
+    else o.status = "processing";
+  }, `${order.id} G2Bulk ${json.order_id} ${items.join(" | ")}`);
 }
 
 async function pollVoucher(order) {
@@ -636,19 +696,29 @@ async function pollVoucher(order) {
 
 let polling = false;
 async function pollOrders() {
-  if (polling || !(G2BULK_API_KEY || DONAPORT_API_KEY)) return;
+  if (polling) return;
   polling = true;
   try {
+    await refresh().catch((err) => console.error("refresh:", err.message));
+    await sweepStuck().catch((err) => console.error("sweep:", err.message));
+    if (!(G2BULK_API_KEY || DONAPORT_API_KEY)) return;
     for (const order of readDb().orders.filter((o) => o.status === "review" && o.g2?.dp && DONAPORT_API_KEY).slice(0, 20)) {
-      try { await applyDonaport(order.id, await dp(`/order/${order.id}?by=external`), "review"); }
+      try { await applyDonaport(order.id, await dp(`/order/${order.id}?by=external`), ["review"]); }
       catch (err) { if (err.code !== 404) console.error("Donaport review:", order.id, err.message); }
     }
     for (const order of readDb().orders.filter((o) => o.status === "processing" && o.g2?.orderId)) {
       try {
-        if (order.g2.dp) { await applyDonaport(order.id, await dp(`/order/${order.g2.orderId}`), "processing"); continue; }
+        if (order.g2.dp) { await applyDonaport(order.id, await dp(`/order/${order.g2.orderId}`), ["processing"]); continue; }
         if (order.g2.productId) { await pollVoucher(order); continue; }
         const json = await g2("/v1/games/order/status", { body: { order_id: order.g2.orderId, game: order.g2.game } });
         const status = String(json.order?.status || "").toUpperCase();
+        if (status === "REFUNDED" || status === "CANCELLED") {
+          await commit((db) => {
+            const o = db.orders.find((x) => x.id === order.id);
+            if (o?.status === "processing") { o.status = "review"; o.note = `G2Bulk: ${status}، تأكد هناك قبل الاسترجاع`; }
+          });
+          continue;
+        }
         if (status !== "COMPLETED" && status !== "FAILED") continue;
         await commit((db) => {
           const o = db.orders.find((x) => x.id === order.id);
@@ -935,6 +1005,7 @@ app.post("/api/orders", limit(60), route(async (req, res) => {
       price: unit,
       balanceAfter: Number((current - unit * (i + 1)).toFixed(2)),
       status: "sending",
+      claim: true,
       g2: isDp(group.id) ? { dp: item.ref } : voucher ? { productId: item.ref, key: crypto.randomUUID() } : { game: group.code, catalogue: item.ref, key: crypto.randomUUID() },
       createdAt: new Date().toISOString()
     }));
@@ -1000,6 +1071,7 @@ app.get("/api/admin/overview", checkAdminPass, route(async (req, res) => {
     dpConfigured: Boolean(DONAPORT_API_KEY),
     configured: Boolean(G2BULK_API_KEY),
     g2Balance,
+    yourIp: req.ip,
     dpBalance: DONAPORT_API_KEY ? await dp("/balance").then((r) => r.balance ?? null, () => null) : undefined,
     syncedAt: cat.syncedAt,
     syncing: Boolean(syncing),
@@ -1119,8 +1191,8 @@ function closeOrder(status) {
       if (!order) throw new HttpError(404, "الطلب غير موجود");
       if (["done", "refunded"].includes(order.status)) throw new HttpError(400, "تمت معالجة هذا الطلب مسبقاً");
       if (order.status === "sending") throw new HttpError(409, "الطلب قيد الإرسال، اضغط تحديث بعد قليل");
-      if (status === "refunded" && order.status === "processing" && req.body?.force !== true) {
-        throw new HttpError(409, "الطلب لسا قيد الشحن عند المزود. تأكد من المزود قبل الاسترجاع");
+      if (status === "refunded" && ["processing", "review"].includes(order.status) && req.body?.force !== true) {
+        throw new HttpError(409, "الطلب ممكن يكون وصل أو لسا قيد الشحن. تأكد من المزود قبل الاسترجاع");
       }
       if (status === "refunded") refund(db, order);
       else order.status = status;
@@ -1171,9 +1243,7 @@ app.use((err, req, res, next) => {
 
 loadDb()
   .then(loadCatalog)
-  .then(() => commit((db) => {
-    for (const o of db.orders) if (o.status === "sending") { o.status = "review"; o.note = "توقف السيرفر أثناء الإرسال"; }
-  }))
+  .then(() => sweepStuck()) // ما منلمس الطلبات الجديدة: ممكن نسخة تانية عم تبعتها هلق
   .then(() => setInterval(pollOrders, Number(process.env.POLL_MS) || 60000).unref())
   .then(() => setInterval(() => syncG2().catch((e) => console.error(e.message)), Number(process.env.SYNC_MS) || 60 * 60 * 1000).unref())
   .then(() => app.listen(PORT, () => console.log(`M.G Store v17 running on http://localhost:${PORT}`)))

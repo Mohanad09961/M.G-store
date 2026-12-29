@@ -124,15 +124,19 @@ function home() {
   <div class="card"><h2>فري فاير بينشحن من</h2><div class="two">
     ${["dp", "g2"].map((p) => `<button class="btn ${data.ffSource === p && has(p) ? "" : "ghost"}" data-ff="${p}" ${has(p) ? "" : "disabled"}>${data.ffSource === p && has(p) ? "✅ " : ""}${PROVIDERS[p]}</button>`).join("")}
   </div><p class="muted">مزود سيرفر الشرق الأوسط.</p></div>
+  <div class="card"><div class="muted">عنوان IP يلي السيرفر شايفك فيه</div><b dir="ltr">${esc(data.yourIp)}</b></div>
   ${serversCard()}
   <form class="card" data-form="rate"><h2>سعر الصرف (ليرة لكل 1$)</h2>
     <input class="input" name="rate" inputmode="decimal" value="${esc(data.rate ?? "")}" required><button class="btn">حفظ سعر الصرف</button></form>`;
 }
 
+// 12345 و 012345 و TX12345 ممكن يكونوا نفس التحويل
+const refDigits = (v) => digits(String(v)).replace(/\D/g, "").replace(/^0+/, "");
+const similarRef = (d) => refDigits(d.txRef) && data.depositRequests.some((x) => x.id !== d.id && x.status !== "rejected" && refDigits(x.txRef) === refDigits(d.txRef));
 function deposits() {
   const list = [...data.depositRequests].sort((a, b) => (b.status === "pending") - (a.status === "pending"));
   return `<div class="card">${list.map((d) => `<div class="line"><div><b>${esc(d.userName || "زبون")}</b><div class="big">${money(d.amount)}</div>
-    <div class="muted">${d.amountSyp ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س · " : "⚠️ تأكد من العملة · "}عملية: ${esc(d.txRef)}</div></div>
+    <div class="muted">${d.amountSyp ? Number(d.amountSyp).toLocaleString("en-US") + " ل.س · " : "⚠️ تأكد من العملة · "}عملية: ${esc(d.txRef)}</div>${d.status === "pending" && similarRef(d) ? '<p class="warn">⚠️ رقم العملية بيشبه إيداع تاني، تأكد بشام كاش قبل القبول</p>' : ""}</div>
     ${d.status === "pending" ? `<div class="acts"><button class="btn" data-dep="approve" data-id="${esc(d.id)}">قبول</button><button class="btn ghost" data-dep="reject" data-id="${esc(d.id)}">رفض</button></div>`
       : `<span class="badge ${d.status === "approved" ? "ok" : "bad"}">${d.status === "approved" ? "مقبول" : "مرفوض"}</span>`}</div>`).join("") || '<p class="muted">ما في إيداعات.</p>'}</div>`;
 }
@@ -269,8 +273,8 @@ $("view").onclick = async (e) => {
     const order = data.orders.find((x) => x.id === d.id);
     let payload;
     if (!confirm(`${b.textContent}: ${order.packageName} — ${order.userId}؟`)) return;
-    if (d.order === "refund" && order.status === "processing") {
-      if (!confirm("⚠️ الطلب لسا قيد الشحن عند المزود. إذا وصل بعد الاسترجاع بتخسر المبلغ. متأكد؟")) return;
+    if (d.order === "refund" && ["processing", "review"].includes(order.status)) {
+      if (!confirm("⚠️ تأكدت من المزود؟ إذا الطلب وصل أو لسا بيوصل وانت رجّعت المبلغ بتخسره. متأكد؟")) return;
       payload = { force: true };
     }
     return act(b, () => api(`/api/admin/orders/${encodeURIComponent(d.id)}/${d.order}`, "POST", payload));
